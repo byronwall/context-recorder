@@ -11,6 +11,22 @@ struct Mark: Codable {
     var browser: JSONValue?   // page snapshot from the Chrome extension (element under mouse, recent events)
 }
 
+/// What a session recorded: `session.json`'s `capture`. `rect` is in CG global points (top-left origin
+/// at the primary display, the space of Chrome's `screenX`/`screenY`); `scale` is the display's pixels per point.
+struct CaptureInfo: Codable, Equatable {
+    var display: UInt32
+    var rect: [String: Double]
+    var scale: Double
+
+    init(target: CaptureTarget, display: DisplayGeometry) {
+        let local = CaptureGeometry.area(target.rect, displaySize: display.bounds.size)
+        let r = CaptureGeometry.global(local, in: display.bounds)
+        self.display = display.id
+        rect = ["x": r.minX, "y": r.minY, "width": r.width, "height": r.height]
+        scale = display.scale
+    }
+}
+
 /// A recording session on disk. Marks are appended to marks.jsonl as they happen so nothing is lost on a crash.
 final class Session {
     let folder: URL
@@ -22,17 +38,22 @@ final class Session {
     var marksURL: URL { folder.appendingPathComponent("marks.jsonl") }
     var browserURL: URL { folder.appendingPathComponent("browser.jsonl") }
     var screenshotsDir: URL { folder.appendingPathComponent("screenshots") }
+    /// The recorded area, written at start; processing copies it into `session.json` as `capture`.
+    var captureURL: URL { folder.appendingPathComponent("capture.json") }
 
     static var root: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies/ContextRecorder")
     }
 
-    init(root: URL = Session.root) throws {
+    init(root: URL = Session.root, capture: CaptureInfo) throws {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         folder = root.appendingPathComponent(fmt.string(from: Date()))
         try FileManager.default.createDirectory(at: screenshotsDir, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: marksURL.path, contents: nil)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys, .prettyPrinted]
+        try enc.encode(capture).write(to: captureURL)
     }
 
     func nextIndex() -> Int { marks.count + 1 }

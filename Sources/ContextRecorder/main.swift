@@ -56,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 NSApp.terminate(nil)
                 return
             }
+            startDevCapture()
         }
 
         setUpStatusItem()
@@ -77,6 +78,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // Ask for screen-recording permission up front so the first recording doesn't fail.
         if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
         library.show()
+    }
+
+    /// `--capture-target display|x,y,w,h` with `--capture`: records that area of the primary display (its
+    /// points, top-left origin) without the picker for `--capture-seconds` (default 5), then stops.
+    private func startDevCapture() {
+        let args = CommandLine.arguments
+        func value(_ flag: String) -> String? {
+            args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        }
+        guard let spec = value("--capture-target"), let main = TargetPicker.displays().first else { return }
+        let n = spec.split(separator: ",").compactMap { Double($0) }
+        let rect = n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
+        let seconds = value("--capture-seconds").flatMap(Double.init) ?? 5
+        recorder.start(target: CaptureTarget(displayID: main.id, rect: rect))
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 1) { [weak self] in self?.recorder.stop() }
     }
 
     private func startDevRun(_ devLibraryFolder: URL) {

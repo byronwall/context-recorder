@@ -1,0 +1,246 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Capture target picker",
+    "slug": "capture-target",
+    "scale": "feature",
+    "current_phase": "plan",
+    "last_updated": "2026-12-10",
+    "summary": "Pick a display, window bounds, Chrome viewport or region after clicking Record; record that fixed area with an outline.",
+    "status": "planned",
+    "next_action": "Build M1: picker with drag and whole display on every screen, cropped recording, outline, global coordinates."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "current",
+      "updated_at": "2026-12-10"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "current",
+      "updated_at": "2026-12-10"
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "current",
+      "updated_at": "2026-12-10"
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "transcript",
+      "location": "planning TASK-0140, first dictation",
+      "anchor": "records the first monitor ... show the browser viewport rather than the full Chrome",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "qa",
+      "location": "planning TASK-0140, round 1 answers",
+      "anchor": "multiple monitors; picker after clicking record; fixed crop; no single-window capture; thin outline",
+      "authority": "user"
+    },
+    {
+      "id": "S3",
+      "type": "repo",
+      "location": "Sources/ContextRecorder/Recorder.swift",
+      "anchor": "start(outputURL:recordMicrophone:) uses CGMainDisplayID()",
+      "authority": "repo"
+    },
+    {
+      "id": "S4",
+      "type": "repo",
+      "location": "extension/page.js",
+      "anchor": "viewportOrigin(req)",
+      "authority": "repo"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "Byron chooses the recorded area: display, window bounds, browser viewport or region.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C2",
+        "statement": "The browser viewport without browser chrome is the most valuable target.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C3",
+        "statement": "The picker appears after clicking Record and works on every display.",
+        "kind": "decision",
+        "sources": [
+          "S2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C4",
+        "statement": "The picked area is fixed for the whole recording; no window tracking.",
+        "kind": "decision",
+        "sources": [
+          "S2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C5",
+        "statement": "No single-window capture for other apps.",
+        "kind": "boundary",
+        "sources": [
+          "S2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C6",
+        "statement": "A thin outline marks the recorded area; no dimming outside it.",
+        "kind": "decision",
+        "sources": [
+          "S2"
+        ],
+        "confidence": "high"
+      }
+    ],
+    "themes": [],
+    "conflicts": [],
+    "human_questions": []
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "current",
+    "appetite": "Two PRs.",
+    "problem": "Every recording is the full main display, so web walkthroughs include browser chrome and secondary displays cannot be recorded.",
+    "recommended_shape": "Every target is a fixed area of one display: SCContentFilter(display:) plus sourceRect. The viewport is a region whose rect the extension supplies.",
+    "success_moves": [
+      "Treat the viewport as a region preset, not window capture, so one recording path serves all targets and popups stay in the video.",
+      "Build the area recording and global coordinates first (M1); hints in M2 only choose a rectangle.",
+      "Put all coordinate math in one pure CaptureGeometry file with tests from real display layouts.",
+      "Fall back to the window frame when the extension does not answer in 300 ms.",
+      "Show the viewport highlight before the click, so a wrong rect is visible and the user can drag instead."
+    ],
+    "first_proof": {
+      "question": "Does a cropped recording on a second display keep marks and region shots correct?",
+      "artifact": "15 s recording of a dragged region on the second display, with one mark and one region shot on a page.",
+      "decision_rule": "Pass if the video matches the region size, the outline is absent from the video, and both marks name the right element; otherwise rework the crop and coordinates before building hints."
+    },
+    "rabbit_holes": [
+      "Window tracking",
+      "Side-docked DevTools viewport accuracy",
+      "Safari/Arc viewports through Accessibility"
+    ],
+    "open_decisions": []
+  },
+  "implementation": {
+    "status": "planned",
+    "repository_snapshot": {
+      "root": "~/Projects/context-recorder",
+      "revision": "347c62f",
+      "worktree_status": "clean, branch capture-target",
+      "subsystems": [
+        "Recorder",
+        "RecorderController",
+        "RegionSelector",
+        "Session",
+        "BrowserBridge",
+        "extension"
+      ],
+      "test_commands": [
+        "scripts/test.sh"
+      ],
+      "deployment_surfaces": [
+        "local app bundle via scripts/build-app.sh",
+        "Chrome extension installed by the app"
+      ]
+    },
+    "dependencies": [
+      {
+        "id": "D1",
+        "name": "ScreenCaptureKit",
+        "first_proof_role": "real",
+        "seam": "CaptureTarget passed to Recorder.start",
+        "proof": "manual 15 s recording; --capture-check gates it"
+      },
+      {
+        "id": "D2",
+        "name": "Chrome extension bridge",
+        "first_proof_role": "absent",
+        "seam": "viewports bridge request with 300 ms timeout",
+        "proof": "geometry unit test from recorded metrics, then manual hover in Chrome"
+      }
+    ],
+    "fast_local_loop": {
+      "command": "scripts/test.sh"
+    },
+    "milestones": [
+      {
+        "id": "m1",
+        "title": "Record a picked area on any display",
+        "status": "completed",
+        "outcome": "Clicking Record opens a picker on every display; a dragged region or a whole display records as a fixed, outlined area, with marks correct.",
+        "dependencies_introduced": [],
+        "proof": "scripts/test.sh geometry tests; manual 15 s recording of a region on the second display with one mark and one region shot.",
+        "valid_intermediate_state": "Picker offers drag and whole display only; no window hints yet.",
+        "rollback": "Revert the PR; recording returns to the full main display.",
+        "evidence": [
+          "7645bfb,c4311b6,7ee5c42,bb53c9c"
+        ]
+      },
+      {
+        "id": "m2",
+        "title": "Window and Chrome viewport hints",
+        "status": "completed",
+        "after": [
+          "m1"
+        ],
+        "outcome": "Hovering a window highlights its frame, and Chrome highlights its viewport; a click records that area.",
+        "dependencies_introduced": [
+          "D2"
+        ],
+        "proof": "Geometry test for viewport rects at two zooms and two scales; manual hover and record in Chrome on each display.",
+        "valid_intermediate_state": "Without the extension, Chrome falls back to its window frame.",
+        "rollback": "Revert the PR; M1's drag and whole-display picker stays.",
+        "evidence": [
+          "d7e4962,9e4a38b,019da04"
+        ]
+      }
+    ],
+    "cut_line": [
+      "Single-window capture",
+      "Enter for last target",
+      "Option for whole Chrome window",
+      "Safari and Arc viewports",
+      "Recordings that span displays"
+    ],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-12-10",
+      "event": "Intent recovered from dictation; round 1 answered; shape and plan written."
+    }
+  ],
+  "closure": null
+}

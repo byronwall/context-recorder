@@ -56,10 +56,11 @@ function setBadge(connected) {
   chrome.action.setTitle({ title: connected ? "Context Recorder: connected" : "Context Recorder: app not running" });
 }
 
-// App requests: {type: "snapshot" | "region", id, payload?, capturePage?}, or {type: "reload"}
-// when the app ships a newer copy of these files: an unpacked extension re-reads them on reload.
+// App requests: {type: "snapshot" | "region", id, payload?, capturePage?}, {type: "viewports", id}, or
+// {type: "reload"} when the app ships a newer copy of these files: an unpacked extension re-reads them on reload.
 async function handle(msg) {
   if (msg.type === "reload") return chrome.runtime.reload();
+  if (msg.type === "viewports") return send({ type: "result", id: msg.id, data: await viewports() });
   if (msg.type !== "snapshot" && msg.type !== "region") return;
   let data;
   let tab;
@@ -93,6 +94,38 @@ async function handle(msg) {
   if (msg.capturePage && tab && !data.error) {
     send(await capturePage(tab.id, msg.id));
   }
+}
+
+// Where each browser window and its page sit on screen, for the app's hover hints. The app turns a page's
+// sizes into a screen rectangle; a window whose page can't be asked (chrome:// etc.) is listed with bounds only.
+async function viewports() {
+  const [windows, focused] = await Promise.all([
+    chrome.windows.getAll({ populate: true, windowTypes: ["normal"] }),
+    chrome.windows.getLastFocused().catch(() => undefined),
+  ]);
+  // Last-focused first: it is the one in front when two windows have the same bounds.
+  windows.sort((a, b) => (b.id === focused?.id) - (a.id === focused?.id));
+  const list = windows
+    .filter((w) => w.state !== "minimized")
+    .map(async ({ id, left, top, width, height, tabs }) => {
+      const tab = tabs.find((t) => t.active);
+      const metrics = tab && /^(https?|file):/.test(tab.url) ? await pageMetrics(tab.id) : undefined;
+      return { id, left, top, width, height, metrics };
+    });
+  return { windows: await Promise.all(list) };
+}
+
+// Run in the tab on demand, so tabs opened before the extension loaded answer too. A page that is busy or
+// off limits gives nothing, soon enough that the other windows still answer within the app's 300 ms.
+function pageMetrics(tabId) {
+  const asked = chrome.scripting
+    .executeScript({
+      target: { tabId },
+      injectImmediately: true,
+      func: () => ({ screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio }),
+    })
+    .then(([frame]) => frame.result, () => undefined);
+  return Promise.race([asked, new Promise((resolve) => setTimeout(resolve, 200))]);
 }
 
 // Save the whole page (DOM + styles + images) as MHTML so it can be opened and inspected later.
