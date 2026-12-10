@@ -60,7 +60,10 @@ final class RecorderController {
     @ObservationIgnored private let recorder = Recorder()
     @ObservationIgnored private let bridge = BrowserBridge()
     @ObservationIgnored private var reloadRequested: Set<String> = []
-    @ObservationIgnored private let regionSelector = RegionSelector()
+    @ObservationIgnored private let picker = TargetPicker()
+    @ObservationIgnored private let outline = RecordingOutline()
+    /// The display being recorded, as it was laid out when recording started.
+    @ObservationIgnored private var recordedDisplay: DisplayGeometry?
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var activity: ActivityLog?
     @ObservationIgnored private var timer: Timer?
@@ -110,13 +113,27 @@ final class RecorderController {
 
     func toggle() {
         guard !isBusy else { return }
-        if isRecording { stop() } else { start() }
+        if picker.isOpen { picker.cancel() } else if isRecording { stop() } else { start() }
     }
 
+    /// Asks what to record (an area or a whole display, on any display), then records it. Cancelling the
+    /// picker records nothing.
     func start() {
+        guard canRecord, phase == .idle, !picker.isOpen else { return }
+        picker.pickTarget { [weak self] target in
+            guard let self, let target else { return }
+            start(target: target)
+        }
+    }
+
+    /// Records `target` without asking (the picker's choice, or `--capture-target` in dev runs).
+    func start(target: CaptureTarget) {
         guard canRecord, phase == .idle else { return }
+        guard let display = TargetPicker.display(target.displayID) else { NSSound.beep(); return }
         do {
-            let session = try Session(root: isolatedRoot ?? Session.root)
+            let session = try Session(root: isolatedRoot ?? Session.root,
+                                      capture: CaptureInfo(target: target, display: display))
+            recordedDisplay = display
             self.session = session
             pageCaptureFolder = session.folder
             recordingFolder = session.folder
@@ -131,7 +148,9 @@ final class RecorderController {
             Task { @MainActor in
                 do {
                     recorder.recordedOwnWindows = recordedWindows()
-                    try await recorder.start(outputURL: session.videoURL, recordMicrophone: recordingMic)
+                    try await recorder.start(outputURL: session.videoURL, target: target, recordMicrophone: recordingMic)
+                    let area = CaptureGeometry.area(target.rect, displaySize: display.bounds.size)
+                    outline.show(area: CaptureGeometry.global(area, in: display.bounds), on: display)
                     let activity = ActivityLog(url: session.folder.appendingPathComponent("activity.jsonl")) { [weak self] in
                         self?.recorder.currentOffset()
                     }
@@ -161,6 +180,7 @@ final class RecorderController {
         micStalled = false
         activity?.stop()
         activity = nil
+        outline.hide()
         Task { @MainActor in
             await recorder.stop()
             NSSound(named: "Pop")?.play()
@@ -176,6 +196,7 @@ final class RecorderController {
         self.session = nil
         timer?.invalidate()
         activity?.stop()
+        outline.hide()
         await recorder.stop()
         phase = .idle
         process(session.folder)
@@ -241,17 +262,20 @@ final class RecorderController {
             }
             return
         }
-        regionSelector.begin { [weak self] selection in
+        guard let display = recordedDisplay else { return }
+        picker.pickRegion(on: display) { [weak self] selection in
             guard let self, let selection, self.session === session else { return }
             snapshotReady.notify(queue: .main) {
-                let region = Self.displayRect(fromScreen: selection)
+                // The screenshot crop, in the recorded display's own points; nil = the whole display.
+                let local = CaptureGeometry.local(selection, in: display.bounds)
+                let region = local.size == display.bounds.size ? nil : local
                 guard let snapshot = browser, snapshot["error"] == nil else {
                     self.addRegionMark(session: session, offset: offset, wallTime: wallTime, region: region,
                                        context: context, browser: browser)
                     return
                 }
                 // Ask the page which elements sit inside the selected rectangle.
-                var payload = Self.regionPayload(region: region, context: context)
+                var payload = Self.regionPayload(region: selection, display: display, context: context)
                 // Pointer position the page saw at keypress (the overlay may since have hidden it from the page).
                 if case .number(let cx)? = snapshot["mouse"]?["clientX"], case .number(let cy)? = snapshot["mouse"]?["clientY"] {
                     payload["mouseClient"] = ["clientX": cx, "clientY": cy]
@@ -292,34 +316,28 @@ final class RecorderController {
         liveMarks = session.marks
     }
 
-    /// Region in display points (top-left origin) + pointer position in the same space, so the page can
-    /// line up screen and viewport coordinates.
-    private static func regionPayload(region: CGRect?, context: MarkContext) -> [String: Any] {
-        let frame = NSScreen.main?.frame ?? .zero
-        let rect = region ?? CGRect(origin: .zero, size: frame.size)
+    /// Region in CG global points (top-left origin at the primary display, the space of the page's
+    /// `screenX`/`screenY`) + pointer position in the same space, so the page can line up screen and
+    /// viewport coordinates. The scale is the recorded display's, where the region is.
+    private static func regionPayload(region: CGRect, display: DisplayGeometry, context: MarkContext) -> [String: Any] {
         var payload = pointerPayload(context: context)
-        payload["rect"] = ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+        payload["rect"] = ["x": region.minX, "y": region.minY, "width": region.width, "height": region.height]
+        payload["screenScale"] = display.scale
         return payload
     }
 
-    /// Pointer position at keypress in display points (top-left origin) + backing scale, so the page can
-    /// find the element under the real pointer and convert screen coordinates to viewport coordinates.
+    /// Pointer position at keypress in CG global points + the backing scale of the display under it, so
+    /// the page can find the element under the real pointer and convert screen coordinates to viewport
+    /// coordinates. On the primary display these are the same numbers as display points.
     private static func pointerPayload(context: MarkContext) -> [String: Any] {
-        let screen = NSScreen.main
-        let frame = screen?.frame ?? .zero
-        var payload: [String: Any] = ["screenScale": screen?.backingScaleFactor ?? 2]
+        let displays = TargetPicker.displays()
+        var payload: [String: Any] = ["screenScale": displays.first?.scale ?? 2]
         if let m = context.mouse, let x = m["x"], let y = m["y"] {
-            payload["mouseScreen"] = ["x": x - frame.minX, "y": frame.maxY - y]
+            let p = CaptureGeometry.flip(CGPoint(x: x, y: y), height: TargetPicker.primaryHeight)
+            payload["mouseScreen"] = ["x": p.x, "y": p.y]
+            if let display = CaptureGeometry.display(at: p, in: displays) { payload["screenScale"] = display.scale }
         }
         return payload
-    }
-
-    /// AppKit global coords (bottom-left origin) -> main-display points (top-left origin). nil = whole screen.
-    private static func displayRect(fromScreen rect: NSRect) -> CGRect? {
-        guard let screen = NSScreen.main else { return nil }
-        let f = screen.frame
-        if rect.size == f.size { return nil }
-        return CGRect(x: rect.minX - f.minX, y: f.maxY - rect.maxY, width: rect.width, height: rect.height)
     }
 
     // MARK: Processing
@@ -385,6 +403,7 @@ final class RecorderController {
             timer = nil
             activity?.stop()
             activity = nil
+            outline.hide()
             if let folder = session?.folder, liveMarks.isEmpty { try? FileManager.default.removeItem(at: folder) }
             session = nil
             recordingFolder = nil

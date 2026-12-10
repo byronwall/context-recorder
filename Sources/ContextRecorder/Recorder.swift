@@ -4,7 +4,8 @@ import CoreMedia
 import Foundation
 import ScreenCaptureKit
 
-/// Records the main display + default microphone into a single .mp4 using ScreenCaptureKit and AVAssetWriter.
+/// Records an area of one display + the default microphone into a single .mp4 using ScreenCaptureKit and
+/// AVAssetWriter.
 ///
 /// All timing uses the host clock: SCStream sample PTS values are host-clock based, so a mark's
 /// offset into the video is `hostNow - firstVideoPTS`.
@@ -21,20 +22,24 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     static let maxWidth = 1920
     static let fps: Int32 = 15
 
-    func start(outputURL: URL, recordMicrophone: Bool) async throws {
+    /// Records `target`: the whole display, or its rect (cropped with `sourceRect`). The area is fixed for
+    /// the whole recording.
+    func start(outputURL: URL, target: CaptureTarget, recordMicrophone: Bool) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let mainID = CGMainDisplayID()
-        guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
-            throw NSError(domain: "ContextRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "No display found"])
+        guard let display = content.displays.first(where: { $0.displayID == target.displayID }) else {
+            throw NSError(domain: "ContextRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "The chosen display is no longer connected"])
         }
         self.display = display
+        let filter = contentFilter(content, display: display)
 
-        // Scale to <= maxWidth, keeping aspect, even dimensions for H.264.
-        let scale = min(1.0, Double(Self.maxWidth) / Double(display.width))
-        let width = Int(Double(display.width) * scale) & ~1
-        let height = Int(Double(display.height) * scale) & ~1
+        // The area's backing pixels, scaled to <= maxWidth, keeping aspect, even dimensions for H.264.
+        let displaySize = CGSize(width: display.width, height: display.height)
+        let area = CaptureGeometry.area(target.rect, displaySize: displaySize)
+        let (width, height) = CaptureGeometry.videoSize(for: area.size, scale: CGFloat(filter.pointPixelScale),
+                                                        maxWidth: Self.maxWidth)
 
         let config = SCStreamConfiguration()
+        if area.size != displaySize { config.sourceRect = area }
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: Self.fps)
@@ -42,8 +47,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.capturesAudio = false
         config.captureMicrophone = recordMicrophone
         config.queueDepth = 6
-
-        let filter = contentFilter(content, display: display)
 
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
         // Fast start: the moov index goes before the media, so a browser can play it without a tail request.
@@ -124,7 +127,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return CMTimeGetSeconds(CMTimeSubtract(now, startPTS))
     }
 
-    /// Full-resolution still of part of the main display. `rect` is in display points with a top-left origin;
+    /// Full-resolution still of part of the recorded display. `rect` is in display points with a top-left origin;
     /// nil captures the whole display. Our own windows (panel, selection overlay) are excluded, except
     /// `recordedOwnWindows`.
     func screenshot(to url: URL, rect: CGRect?) async throws {
