@@ -42,5 +42,6 @@ let package = Package(
         // can be reused for annotations on video.
         .target(name: "Annotation", path: "Sources/Annotation"),
         .testTarget(name: "AnnotationTests", dependencies: ["Annotation"], path: "Tests/AnnotationTests"),
+        .testTarget(name: "CaptureGeometryTests", dependencies: ["ContextRecorder"], path: "Tests/CaptureGeometryTests"),
     ]
 )

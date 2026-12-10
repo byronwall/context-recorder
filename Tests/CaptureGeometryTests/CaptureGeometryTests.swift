@@ -1,0 +1,105 @@
+import CoreGraphics
+import Testing
+@testable import ContextRecorder
+
+// A 1512×982 ＠2x built-in display (primary, menu bar) plus a 2560×1440 ＠1x display placed three ways.
+// Expected values follow the macOS rules: the primary display's top-left is (0, 0) in CG global points,
+// y grows down, and AppKit global y = primary height − (CG y + height). They are worked out by hand here,
+// not taken from the code under test.
+private let primaryHeight: CGFloat = 982
+private let mainCG = CGRect(x: 0, y: 0, width: 1512, height: 982)
+private let mainAppKit = CGRect(x: 0, y: 0, width: 1512, height: 982)
+// Right of the main display, top edges aligned.
+private let rightCG = CGRect(x: 1512, y: 0, width: 2560, height: 1440)
+private let rightAppKit = CGRect(x: 1512, y: -458, width: 2560, height: 1440)
+// Left of the main display, bottom edges aligned: negative x, and negative y because it is taller.
+private let leftCG = CGRect(x: -2560, y: -458, width: 2560, height: 1440)
+private let leftAppKit = CGRect(x: -2560, y: 0, width: 2560, height: 1440)
+// Above the main display, centred on it: negative y in CG, above 982 in AppKit.
+private let aboveCG = CGRect(x: -524, y: -1440, width: 2560, height: 1440)
+private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
+
+@Suite struct CaptureGeometryTests {
+    @Test(arguments: [(mainAppKit, mainCG), (rightAppKit, rightCG), (leftAppKit, leftCG), (aboveAppKit, aboveCG)])
+    func screenFramesFlipToDisplayBounds(appKit: CGRect, cg: CGRect) {
+        #expect(CaptureGeometry.flip(appKit, height: primaryHeight) == cg)
+        #expect(CaptureGeometry.flip(cg, height: primaryHeight) == appKit)
+    }
+
+    @Test func pointerOnMainDisplayKeepsTodaysNumbers() {
+        // Today's payload is (x − frame.minX, frame.maxY − y) on the main screen: (100, 982 − 900).
+        #expect(CaptureGeometry.flip(CGPoint(x: 100, y: 900), height: primaryHeight) == CGPoint(x: 100, y: 82))
+    }
+
+    @Test func pointerOnOtherDisplaysIsGlobal() {
+        let displays = [DisplayGeometry(id: 1, bounds: mainCG, scale: 2),
+                        DisplayGeometry(id: 2, bounds: aboveCG, scale: 1),
+                        DisplayGeometry(id: 3, bounds: leftCG, scale: 1)]
+        // 18 points below the top of the display above, 1000 points from the left of the main display.
+        let above = CaptureGeometry.flip(CGPoint(x: 1000, y: 2404), height: primaryHeight)
+        #expect(above == CGPoint(x: 1000, y: -1422))
+        #expect(CaptureGeometry.display(at: above, in: displays)?.id == 2)
+        // Bottom-left corner area of the left display.
+        let left = CaptureGeometry.flip(CGPoint(x: -2550, y: 10), height: primaryHeight)
+        #expect(left == CGPoint(x: -2550, y: 972))
+        #expect(CaptureGeometry.display(at: left, in: displays)?.id == 3)
+        #expect(CaptureGeometry.display(at: CGPoint(x: 5000, y: 0), in: displays) == nil)
+    }
+
+    @Test func regionsMoveBetweenGlobalAndLocal() {
+        let region = CGRect(x: -2000, y: -400, width: 800, height: 600)
+        let local = CGRect(x: 560, y: 58, width: 800, height: 600)
+        #expect(CaptureGeometry.local(region, in: leftCG) == local)
+        #expect(CaptureGeometry.global(local, in: leftCG) == region)
+        #expect(CaptureGeometry.local(CGRect(x: 1600, y: 20, width: 10, height: 10), in: rightCG)
+                == CGRect(x: 88, y: 20, width: 10, height: 10))
+        #expect(CaptureGeometry.local(CGRect(x: 0, y: -1440, width: 10, height: 10), in: aboveCG)
+                == CGRect(x: 524, y: 0, width: 10, height: 10))
+    }
+
+    @Test func dragStaysOnItsDisplay() {
+        let size = rightCG.size
+        // Dragged up-left past the left edge (onto the main display) and down past the bottom.
+        #expect(CaptureGeometry.dragRect(from: CGPoint(x: 100, y: 50), to: CGPoint(x: -40, y: 2000), within: size)
+                == CGRect(x: 0, y: 50, width: 100, height: 1390))
+        // Fractional points round outward to whole points.
+        #expect(CaptureGeometry.dragRect(from: CGPoint(x: 10.4, y: 20.6), to: CGPoint(x: 30.2, y: 40.5), within: size)
+                == CGRect(x: 10, y: 20, width: 21, height: 21))
+    }
+
+    @Test func areaFallsBackToTheWholeDisplay() {
+        let size = mainCG.size
+        #expect(CaptureGeometry.area(nil, displaySize: size) == mainCG)
+        #expect(CaptureGeometry.area(CGRect(x: 1400, y: 900, width: 300, height: 300), displaySize: size)
+                == CGRect(x: 1400, y: 900, width: 112, height: 82))
+        #expect(CaptureGeometry.area(CGRect(x: 3000, y: 0, width: 10, height: 10), displaySize: size) == mainCG)
+    }
+
+    @Test func videoSizeIsEvenAndAtMost1920Wide() {
+        // Whole ＠2x display: 3024 × 1964 px, scaled by 1920/3024 → 1920 × 1246.98 → 1920 × 1246.
+        #expect(CaptureGeometry.videoSize(for: mainCG.size, scale: 2, maxWidth: 1920) == (1920, 1246))
+        // Whole ＠1x 2560 × 1440 display → 1920 × 1080.
+        #expect(CaptureGeometry.videoSize(for: rightCG.size, scale: 1, maxWidth: 1920) == (1920, 1080))
+        // A small region keeps full sharpness: 300 × 200 points ＠2x → 600 × 400 px.
+        #expect(CaptureGeometry.videoSize(for: CGSize(width: 300, height: 200), scale: 2, maxWidth: 1920) == (600, 400))
+        // Odd pixel sizes round down to even.
+        #expect(CaptureGeometry.videoSize(for: CGSize(width: 801, height: 601), scale: 1, maxWidth: 1920) == (800, 600))
+    }
+
+    @Test func outlineSitsOutsideTheRect() {
+        let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
+        let o = CaptureGeometry.outline(for: rect, on: mainCG, width: 2)
+        #expect(o.frame == CGRect(x: 98, y: 98, width: 204, height: 104))
+        #expect(o.hole == rect)
+    }
+
+    @Test func outlineMovesInsideAtDisplayEdges() {
+        let whole = CaptureGeometry.outline(for: rightCG, on: rightCG, width: 2)
+        #expect(whole.frame == rightCG)
+        #expect(whole.hole == CGRect(x: 1514, y: 2, width: 2556, height: 1436))
+        // Touching the left edge only: outside on three sides, inside on the left.
+        let edge = CaptureGeometry.outline(for: CGRect(x: 0, y: 10, width: 100, height: 100), on: mainCG, width: 2)
+        #expect(edge.frame == CGRect(x: 0, y: 8, width: 102, height: 104))
+        #expect(edge.hole == CGRect(x: 2, y: 10, width: 98, height: 100))
+    }
+}
