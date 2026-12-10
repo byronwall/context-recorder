@@ -198,13 +198,15 @@
       {
         "id": "m1",
         "title": "Record a picked area on any display",
-        "status": "planned",
+        "status": "completed",
         "outcome": "Clicking Record opens a picker on every display; a dragged region or a whole display records as a fixed, outlined area, with marks correct.",
         "dependencies_introduced": [],
         "proof": "scripts/test.sh geometry tests; manual 15 s recording of a region on the second display with one mark and one region shot.",
         "valid_intermediate_state": "Picker offers drag and whole display only; no window hints yet.",
         "rollback": "Revert the PR; recording returns to the full main display.",
-        "evidence": []
+        "evidence": [
+          "7645bfb,c4311b6,7ee5c42,bb53c9c"
+        ]
       },
       {
         "id": "m2",
