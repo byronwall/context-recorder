@@ -9,13 +9,15 @@ Input (written by the app):
                      editable drawing, <name>.png the flattened image Markdown and exports use
   activity.jsonl     front app / window / Chrome tab changes
   browser.jsonl      page events streamed by the Chrome extension (optional)
+  capture.json       the recorded display and area (copied into session.json as `capture`)
 
 Output:
   audio.wav, transcript.json      (parakeet-mlx)
   frames/NNN.jpg                  video frame for every mark
   marks/NNN.md                    one file per mark: image, narration window, context, page snapshot
   session.md                      all marks + full timestamped transcript
-  session.json                    everything above, machine-readable
+  session.json                    everything above, machine-readable (plus `capture` from capture.json:
+                                  the recorded display, area in global screen points, and scale)
   viewer.html                     "control center" UI (open directly in a browser)
 
 Edits (optional, written by the Sessions window):
@@ -566,6 +568,8 @@ def main():
         "browser": browser,
         "transcript": [{"start": s_["start"], "end": s_["end"], "text": s_["text"].strip()} for s_ in sentences],
     }
+    if (folder / "capture.json").exists():
+        data["capture"] = json.loads((folder / "capture.json").read_text())
     (folder / "session.json").write_text(json.dumps(data, indent=2))
     write_viewer(folder, data)
 
