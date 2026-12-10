@@ -140,8 +140,10 @@ enum CaptureGeometry {
             if !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
         }
         let shown = hint.rect.intersection(display.bounds)
-        let minX = shown.minX.rounded(.up), minY = shown.minY.rounded(.up)
-        let maxX = shown.maxX.rounded(.down), maxY = shown.maxY.rounded(.down)
+        // Chrome reports ratios like 2.4999949 for 125%: an edge that close to a whole point is on it.
+        let slack = 0.01
+        let minX = (shown.minX - slack).rounded(.up), minY = (shown.minY - slack).rounded(.up)
+        let maxX = (shown.maxX + slack).rounded(.down), maxY = (shown.maxY + slack).rounded(.down)
         guard !shown.isNull, maxX - minX >= 4, maxY - minY >= 4 else { return nil }
         hint.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         return hint

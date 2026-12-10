@@ -115,8 +115,9 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
         let windows = [ScreenWindow(app: "Google Chrome", frame: frame, isBrowser: true),
                        ScreenWindow(app: "Code", frame: frame)]
         // Chrome's bounds can differ from the window server's by a point or two.
+        // 125% zoom as Chrome really reports it, a hair under 1.25.
         let page = PageMetrics(screenX: 1600, screenY: 100, outerWidth: 1200, outerHeight: 900, innerWidth: 960,
-                               innerHeight: 650, devicePixelRatio: 1.25)
+                               innerHeight: 650, devicePixelRatio: 1.249997496604919)
         let chrome = [BrowserWindow(left: 10, top: 40, width: 800, height: 600, metrics: nil),
                       BrowserWindow(left: 1601, top: 100, width: 1200, height: 899, metrics: page)]
         let point = CGPoint(x: 1700, y: 120)   // on the tab strip
