@@ -113,7 +113,8 @@ final class RecorderController {
 
     func toggle() {
         guard !isBusy else { return }
-        if picker.isOpen { picker.cancel() } else if isRecording { stop() } else { start() }
+        // ⌃⌥R while choosing what to record closes the picker; while recording it stops, as before.
+        if isRecording { stop() } else if picker.isOpen { picker.cancel() } else { start() }
     }
 
     /// Asks what to record (an area or a whole display, on any display), then records it. Cancelling the
