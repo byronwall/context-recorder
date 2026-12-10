@@ -211,7 +211,7 @@
       {
         "id": "m2",
         "title": "Window and Chrome viewport hints",
-        "status": "planned",
+        "status": "completed",
         "after": [
           "m1"
         ],
@@ -222,7 +222,9 @@
         "proof": "Geometry test for viewport rects at two zooms and two scales; manual hover and record in Chrome on each display.",
         "valid_intermediate_state": "Without the extension, Chrome falls back to its window frame.",
         "rollback": "Revert the PR; M1's drag and whole-display picker stays.",
-        "evidence": []
+        "evidence": [
+          "d7e4962,9e4a38b,019da04"
+        ]
       }
     ],
     "cut_line": [
