@@ -18,6 +18,32 @@ struct DisplayGeometry: Equatable {
     var scale: CGFloat
 }
 
+/// A page's window and viewport sizes as the page reports them: `window.screenX` and the rest.
+struct PageMetrics: Equatable, Decodable {
+    var screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight, devicePixelRatio: CGFloat
+}
+
+/// One browser window from the extension's `viewports` reply. `metrics` is nil when its page can't be asked.
+struct BrowserWindow: Equatable, Decodable {
+    var left, top, width, height: CGFloat
+    var metrics: PageMetrics?
+    var bounds: CGRect { CGRect(x: left, y: top, width: width, height: height) }
+}
+
+/// An on-screen window the picker can highlight, in CG global points.
+struct ScreenWindow: Equatable {
+    var app: String
+    var frame: CGRect
+    /// Chrome (or Chromium): the extension may know where its page is.
+    var isBrowser = false
+}
+
+/// The area a click would record, and what the picker calls it.
+struct WindowHint: Equatable {
+    var rect: CGRect
+    var label: String
+}
+
 /// Coordinate math for capture targets. Three spaces are in play:
 /// - AppKit global (NSScreen frames, NSEvent.mouseLocation): origin at the primary display's bottom-left, y up.
 /// - CG global (CGDisplayBounds, Chrome's `screenX`/`screenY`, window bounds): origin at the primary
@@ -76,6 +102,49 @@ enum CaptureGeometry {
         let w = Double(area.width * scale), h = Double(area.height * scale)
         let s = min(1, Double(maxWidth) / w)
         return (max(2, Int(w * s) & ~1), max(2, Int(h * s) & ~1))
+    }
+
+    /// The page area of a browser window in CG global points, from the window geometry formula `page.js`
+    /// uses (`viewportOrigin`): the browser's toolbars are above the page and its sides are equal. Page
+    /// zoom is `devicePixelRatio / displayScale`.
+    static func viewportRect(metrics m: PageMetrics, displayScale: CGFloat) -> CGRect {
+        let zoom = m.devicePixelRatio / displayScale
+        let width = m.innerWidth * zoom, height = m.innerHeight * zoom
+        return CGRect(x: m.screenX + (m.outerWidth - width) / 2, y: m.screenY + m.outerHeight - height,
+                      width: width, height: height)
+    }
+
+    /// What to highlight with the pointer at `point` (CG global): the frontmost window under it, or that
+    /// window's page when it is a browser the extension described. Cut to the display under the pointer,
+    /// on whole points inside the area. `windows` is front to back; nil when no window is there.
+    static func hint(at point: CGPoint, windows: [ScreenWindow], browser: [BrowserWindow],
+                     displays: [DisplayGeometry]) -> WindowHint? {
+        guard let display = display(at: point, in: displays),
+              let window = windows.first(where: { $0.frame.contains(point) }) else { return nil }
+        var hint = WindowHint(rect: window.frame, label: window.app)
+        // The extension's window bounds and the window server's frame agree to within a few points.
+        func distance(_ b: CGRect) -> CGFloat {
+            let f = window.frame
+            return max(abs(b.minX - f.minX), abs(b.minY - f.minY), abs(b.width - f.width), abs(b.height - f.height))
+        }
+        if window.isBrowser, let match = browser.min(by: { distance($0.bounds) < distance($1.bounds) }),
+           distance(match.bounds) <= 4, let metrics = match.metrics {
+            // The page is as sharp as the display that holds most of its window.
+            func overlap(_ d: DisplayGeometry) -> CGFloat {
+                let shared = d.bounds.intersection(window.frame)
+                return shared.isNull ? 0 : shared.width * shared.height
+            }
+            let scale = displays.max { overlap($0) < overlap($1) }?.scale ?? display.scale
+            // Inside its own window, whatever the page claims (DevTools device emulation changes the sizes).
+            let page = viewportRect(metrics: metrics, displayScale: scale).intersection(window.frame)
+            if !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
+        }
+        let shown = hint.rect.intersection(display.bounds)
+        let minX = shown.minX.rounded(.up), minY = shown.minY.rounded(.up)
+        let maxX = shown.maxX.rounded(.down), maxY = shown.maxY.rounded(.down)
+        guard !shown.isNull, maxX - minX >= 4, maxY - minY >= 4 else { return nil }
+        hint.rect = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        return hint
     }
 
     /// Where to draw the recording outline for `rect` on `display` (same space for both, either origin):

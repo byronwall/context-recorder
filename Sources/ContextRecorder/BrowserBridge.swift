@@ -5,10 +5,14 @@ import Network
 ///
 /// Extension → app:  {"type":"hello", "version"}                 on connect: the extension's manifest version
 ///                   {"type":"event", "event":{...}}            streamed page events (clicks, nav, errors, failed requests)
-///                   {"type":"result", "id", "data"}            reply to a request
+///                   {"type":"result", "id", "data"}            reply to a request; for viewports, data is
+///                       {"windows":[{"id","left","top","width","height","metrics"?}]}, one per normal browser
+///                       window (last-focused first), where metrics holds the active page's screenX, screenY,
+///                       outerWidth, outerHeight, innerWidth, innerHeight and devicePixelRatio
 ///                   {"type":"page-capture", "id", "data"}      base64 MHTML of the page, after a snapshot with capturePage
 /// App → extension:  {"type":"snapshot", "id", "capturePage"}   "what's under the mouse right now?" (+ save the page)
 ///                   {"type":"region", "id", "payload"}         "which elements are inside this screen rectangle?"
+///                   {"type":"viewports", "id"}                 "where are the browser windows and their pages?"
 ///                   {"type":"reload"}                          reload from disk (the app installed newer files)
 ///
 /// Only connections whose Origin is a chrome-extension:// URL are accepted, so web pages can't connect.
@@ -70,6 +74,16 @@ final class BrowserBridge {
             self.queue.asyncAfter(deadline: .now() + timeout) {
                 self.pending.removeValue(forKey: id)?(nil)
             }
+        }
+    }
+
+    /// The browser's windows and page sizes, for the target picker's hints. Empty when no extension answers
+    /// within 300 ms.
+    func viewports(completion: @escaping ([BrowserWindow]) -> Void) {
+        struct Reply: Decodable { var windows: [BrowserWindow] }
+        request("viewports", timeout: 0.3) { data in
+            let reply = data.flatMap { try? JSONDecoder().decode(Reply.self, from: JSONEncoder().encode($0)) }
+            completion(reply?.windows ?? [])
         }
     }
 

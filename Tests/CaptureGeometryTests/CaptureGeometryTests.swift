@@ -86,6 +86,56 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
         #expect(CaptureGeometry.videoSize(for: CGSize(width: 801, height: 601), scale: 1, maxWidth: 1920) == (800, 600))
     }
 
+    /// Page sizes as Chrome reports them: window numbers in points, page numbers in CSS px (smaller when
+    /// zoomed). Expected rects: zoom = dpr / display scale; size = inner × zoom; centred in the outer width
+    /// and flush with the outer bottom.
+    @Test(arguments: [
+        // ＠2x, 100%: 813 px page under 87 points of toolbar.
+        (PageMetrics(screenX: 100, screenY: 50, outerWidth: 1200, outerHeight: 900, innerWidth: 1200,
+                     innerHeight: 813, devicePixelRatio: 2), CGFloat(2), CGRect(x: 100, y: 137, width: 1200, height: 813)),
+        // ＠2x, 125%: 960 × 650 CSS px is 1200 × 812.5 points.
+        (PageMetrics(screenX: 100, screenY: 50, outerWidth: 1200, outerHeight: 900, innerWidth: 960,
+                     innerHeight: 650, devicePixelRatio: 2.5), 2, CGRect(x: 100, y: 137.5, width: 1200, height: 812.5)),
+        // ＠1x, 100%, on the display left of the main one.
+        (PageMetrics(screenX: -2360, screenY: -358, outerWidth: 1400, outerHeight: 1000, innerWidth: 1400,
+                     innerHeight: 913, devicePixelRatio: 1), 1, CGRect(x: -2360, y: -271, width: 1400, height: 913)),
+        // ＠1x, 125%: 1120 × 730 CSS px is 1400 × 912.5 points.
+        (PageMetrics(screenX: -2360, screenY: -358, outerWidth: 1400, outerHeight: 1000, innerWidth: 1120,
+                     innerHeight: 730, devicePixelRatio: 1.25), 1, CGRect(x: -2360, y: -270.5, width: 1400, height: 912.5)),
+    ])
+    func viewportSitsUnderTheToolbar(metrics: PageMetrics, scale: CGFloat, expected: CGRect) {
+        #expect(CaptureGeometry.viewportRect(metrics: metrics, displayScale: scale) == expected)
+    }
+
+    @Test func hintTakesThePageOfTheMatchingBrowserWindow() {
+        let displays = [DisplayGeometry(id: 1, bounds: mainCG, scale: 2),
+                        DisplayGeometry(id: 2, bounds: rightCG, scale: 1)]
+        // A maximized editor sits behind Chrome with the very same frame.
+        let frame = CGRect(x: 1600, y: 100, width: 1200, height: 900)
+        let windows = [ScreenWindow(app: "Google Chrome", frame: frame, isBrowser: true),
+                       ScreenWindow(app: "Code", frame: frame)]
+        // Chrome's bounds can differ from the window server's by a point or two.
+        let page = PageMetrics(screenX: 1600, screenY: 100, outerWidth: 1200, outerHeight: 900, innerWidth: 960,
+                               innerHeight: 650, devicePixelRatio: 1.25)
+        let chrome = [BrowserWindow(left: 10, top: 40, width: 800, height: 600, metrics: nil),
+                      BrowserWindow(left: 1601, top: 100, width: 1200, height: 899, metrics: page)]
+        let point = CGPoint(x: 1700, y: 120)   // on the tab strip
+        func hint(_ windows: [ScreenWindow], _ browser: [BrowserWindow]) -> WindowHint? {
+            CaptureGeometry.hint(at: point, windows: windows, browser: browser, displays: displays)
+        }
+        // 812.5 points of page start at y 187.5; the hint stays on whole points inside the page.
+        #expect(hint(windows, chrome) == WindowHint(rect: CGRect(x: 1600, y: 188, width: 1200, height: 812),
+                                                    label: "Chrome viewport"))
+        // No answer, or a page that can't be asked: the window itself.
+        #expect(hint(windows, []) == WindowHint(rect: frame, label: "Google Chrome"))
+        #expect(hint(windows, [BrowserWindow(left: 1600, top: 100, width: 1200, height: 900, metrics: nil)])
+                == WindowHint(rect: frame, label: "Google Chrome"))
+        // Another app in front is never given Chrome's page.
+        #expect(hint(Array(windows.reversed()), chrome) == WindowHint(rect: frame, label: "Code"))
+        #expect(CaptureGeometry.hint(at: CGPoint(x: 50, y: 50), windows: windows, browser: chrome,
+                                     displays: displays) == nil)
+    }
+
     @Test func outlineSitsOutsideTheRect() {
         let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
         let o = CaptureGeometry.outline(for: rect, on: mainCG, width: 2)
