@@ -16,13 +16,14 @@ If the installed Swift Command Line Tools have a `PackageDescription` linker mis
 
 | Hotkey | Action |
 | --- | --- |
-| ⌃⌥R | Start / stop recording |
+| ⌃⌥R | Start / stop recording (start opens the target picker; pressed again in the picker, it cancels) |
 | ⌃⌥M | Mark this moment (context saved now, a frame is taken from the video later) |
 | ⌃⌥S | Region screenshot: drag a rectangle (click = full screen, Esc = cancel) plus context |
 
 The app has one home, the **Sessions** window, and everything else mirrors it:
 
 - **Sessions window:** opens at launch and whenever you open the app again. Press **Record** at the bottom of the sidebar (or ⌃⌥R anywhere). The window steps aside so you're back in the app you were using.
+- **Choosing what to record:** Record first opens a picker on every display. Hover a window to highlight it, or hover Chrome to highlight just the page (**Chrome viewport**, which needs the extension), then click. You can also drag an area or click **Record this display**. Esc records nothing. The picked area is fixed for the whole recording and doesn't follow a window that moves. A thin red outline marks it on screen; the outline is not in the video. The viewport highlight assumes Chrome's toolbars are above the page, so with DevTools or a side panel docked to the side it is off; drag an area instead.
 - **Recording controls:** a slim floating bar that appears only while recording, with the timer, a live microphone level, the mark count and **Mark / Region / Stop**. If the mic is on but no audio is arriving, the meter says **No audio**. It's left out of the video. Drag it anywhere. Hover and click × (or right-click → Hide Controls) if it's in the way; **Recording → Show Recording Controls** brings it back. Hover the mark count for the latest mark.
 - **Menu bar:** a red dot with `3:42  ⚑5` (elapsed time and marks) while recording, plus the same actions and your five most recent sessions.
 
@@ -193,7 +194,8 @@ Input values are never recorded, only which field changed. The app accepts conne
 
 | File | What it holds |
 | --- | --- |
-| `recording.mp4` | Main display at 15 fps, ≤1920 px wide, plus mic audio when enabled |
+| `recording.mp4` | The picked area of one display at 15 fps, ≤1920 px wide, plus mic audio when enabled |
+| `capture.json` | The recorded display, the area in global screen points (top-left origin of the primary display, the same space as Chrome's `screenX`/`screenY`) and its scale; copied into `session.json` as `capture` |
 | `marks.jsonl` | One line per mark: time offset, kind, context (app, window, Chrome URL and title, mouse position) |
 | `activity.jsonl` | A new line whenever the front app, window title or Chrome tab changes |
 | `browser.jsonl` | Page events from the Chrome extension |
