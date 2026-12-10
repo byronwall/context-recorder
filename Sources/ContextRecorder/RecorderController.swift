@@ -78,6 +78,7 @@ final class RecorderController {
         recorder.onAudioLevel = { [weak self] level in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.addMicLevel(level) } } }
         guard isolatedRoot == nil else { return }
+        picker.browserWindows = { [bridge] in bridge.viewports(completion: $0) }
         bridge.onEvent = { [weak self] event in
             guard let self, let session = self.session, let offset = self.recorder.currentOffset() else { return }
             session.addBrowserEvent(event, offset: offset)

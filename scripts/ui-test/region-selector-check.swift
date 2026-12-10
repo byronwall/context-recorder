@@ -2,7 +2,7 @@ import AppKit
 
 /// Drives the production `TargetPicker` through its panels' `sendEvent`: the ⌃⌥S region selector on the
 /// main display, and the Record target picker on the main display plus a simulated second display to its
-/// right. Nothing is posted system-wide, captured or saved.
+/// right, with made-up windows and browser answers for its hover hints. Nothing is posted system-wide, captured or saved.
 @main
 struct RegionSelectorCheck {
     enum RegionGesture: String, CaseIterable {
@@ -132,7 +132,7 @@ struct RegionSelectorCheck {
             let name = "picker \(gesture.rawValue)"
             var completed = false
             var target: CaptureTarget?
-            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight) {
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: []) {
                 target = $0
                 completed = true
             }
@@ -182,6 +182,88 @@ struct RegionSelectorCheck {
             require(completed, "\(name): completion did not run")
             require(target == expected, "\(name): incorrect target \(String(describing: target))")
             print("PASS: \(name) preserves foreground app and target")
+        }
+
+        // Hover hints: made-up windows on the simulated display, front to back. Chrome's page starts 87
+        // points under its window's top edge. Rects below are local to the display (top-left origin).
+        let origin = second.bounds.origin
+        func onSecond(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+            CGRect(x: origin.x + x, y: origin.y + y, width: w, height: h)
+        }
+        let windows = [ScreenWindow(app: "Preview", frame: onSecond(1100, 100, 300, 200)),
+                       ScreenWindow(app: "Notes", frame: onSecond(700, 400, 300, 300)),
+                       ScreenWindow(app: "Google Chrome", frame: onSecond(100, 50, 900, 700), isBrowser: true)]
+        let page = PageMetrics(screenX: origin.x + 100, screenY: origin.y + 50, outerWidth: 900, outerHeight: 700,
+                               innerWidth: 900, innerHeight: 613, devicePixelRatio: 1)
+        let answer = [BrowserWindow(left: origin.x + 100, top: origin.y + 50, width: 900, height: 700, metrics: page)]
+        var reply: (([BrowserWindow]) -> Void)?
+        picker.browserWindows = { reply = $0 }
+
+        enum HintGesture: String, CaseIterable {
+            case window, cutToDisplay, pageAfterLateAnswer, browserWithoutAnswer, dragFromWindow
+        }
+        for gesture in HintGesture.allCases {
+            let name = "hint \(gesture.rawValue)"
+            var target: CaptureTarget?
+            reply = nil
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: windows) { target = $0 }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let panels = visiblePanels()
+            checkShown(panels, name)
+            guard let panel = panels.first(where: { $0.frame == secondFrame }), reply != nil else {
+                require(false, "\(name): no panel on the second display, or the browser was not asked")
+                return
+            }
+
+            /// Moves the pointer to a local point, checks the highlight, and returns the point in the view.
+            func hover(_ x: CGFloat, _ y: CGFloat, shows label: String, _ rect: CGRect) -> NSPoint {
+                let point = NSPoint(x: x, y: 800 - y)
+                mouse(.mouseMoved, at: point, in: panel)
+                check(label, rect)
+                return point
+            }
+            func check(_ label: String, _ rect: CGRect) {
+                let expected = WindowHint(rect: CaptureGeometry.flip(rect, height: 800), label: label)
+                require(picker.highlight == expected, "\(name): highlight \(String(describing: picker.highlight)), "
+                        + "expected \(expected)")
+            }
+            func click(_ point: NSPoint) {
+                mouse(.leftMouseDown, at: point, in: panel)
+                mouse(.leftMouseUp, at: point, in: panel)
+            }
+
+            let chromeWindow = CGRect(x: 100, y: 50, width: 900, height: 700)
+            let chromePage = CGRect(x: 100, y: 137, width: 900, height: 613)
+            let expected: CGRect
+            switch gesture {
+            case .window:
+                // Notes is in front of Chrome here.
+                expected = CGRect(x: 700, y: 400, width: 300, height: 300)
+                click(hover(800, 500, shows: "Notes", expected))
+            case .cutToDisplay:
+                // 300 wide from x 1100 on a 1280-wide display.
+                expected = CGRect(x: 1100, y: 100, width: 180, height: 200)
+                click(hover(1150, 150, shows: "Preview", expected))
+            case .pageAfterLateAnswer:
+                // Hovering the tab strip still means the page, once the answer is in.
+                let point = hover(200, 70, shows: "Google Chrome", chromeWindow)
+                reply?(answer)
+                check("Chrome viewport", chromePage)
+                expected = chromePage
+                click(point)
+            case .browserWithoutAnswer:
+                expected = chromeWindow
+                click(hover(200, 500, shows: "Google Chrome", chromeWindow))
+            case .dragFromWindow:
+                reply?(answer)
+                _ = hover(200, 600, shows: "Chrome viewport", chromePage)
+                expected = CGRect(x: 200, y: 600, width: 100, height: 100)
+                drag(from: NSPoint(x: 200, y: 200), to: NSPoint(x: 300, y: 100), in: panel)
+            }
+            checkDismissed(name)
+            require(target == CaptureTarget(displayID: second.id, rect: expected),
+                    "\(name): incorrect target \(String(describing: target))")
+            print("PASS: \(name)")
         }
     }
 

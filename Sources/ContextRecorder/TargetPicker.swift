@@ -1,14 +1,18 @@
 import AppKit
 
 /// Full-screen overlays for choosing an area, in two modes:
-/// - `pickTarget`: what to record. One overlay per display: drag an area (kept on the display where the
-///   drag started), or click "Record this display" on that display's bar. Esc or a right-click cancels.
+/// - `pickTarget`: what to record. One overlay per display: the window (or browser page) under the pointer
+///   is highlighted and a click takes it; or drag an area (kept on the display where the drag started), or
+///   click "Record this display" on that display's bar. Esc or a right-click cancels.
 /// - `pickRegion`: a ⌘⇧4-style region shot on one display. A click without a drag takes the whole display.
 /// The overlays never activate the app, so the app you were in keeps focus.
 final class TargetPicker {
-    /// Hover hint hook (window and browser-viewport hints come later): given the pointer in CG global
-    /// points, the area to highlight in CG global points, or nil. A click without a drag records it.
-    var hoverArea: ((CGPoint) -> CGRect?)?
+    /// Asks the browser where its pages are, when the picker opens. The answer can arrive after the overlays
+    /// are up (or never, and then a browser window is highlighted like any other).
+    var browserWindows: ((@escaping ([BrowserWindow]) -> Void) -> Void)?
+    /// The windows under the overlays, front to back, and what the browser said about its own.
+    private var windows: [ScreenWindow] = []
+    private var browser: [BrowserWindow] = []
 
     private var panels: [PickerPanel] = []
     private var finish: ((Result?) -> Void)?
@@ -20,12 +24,26 @@ final class TargetPicker {
 
     var isOpen: Bool { !panels.isEmpty }
 
-    /// Covers every display; completion gets the picked target, or nil when cancelled.
+    /// The highlight now on screen, in its overlay's view coordinates (for the UI check).
+    var highlight: WindowHint? { panels.lazy.compactMap { ($0.contentView as? SelectionView)?.highlight }.first }
+
+    /// Covers every display; completion gets the picked target, or nil when cancelled. `windows` are the
+    /// ones the pointer can highlight.
     func pickTarget(displays: [DisplayGeometry] = TargetPicker.displays(),
                     primaryHeight: CGFloat = TargetPicker.primaryHeight,
+                    windows: [ScreenWindow] = TargetPicker.onScreenWindows(),
                     completion: @escaping (CaptureTarget?) -> Void) {
+        guard panels.isEmpty else { return completion(nil) }
+        self.windows = windows
+        browser = []
         open(displays, primaryHeight: primaryHeight, mode: .target) {
             if case .target(let t)? = $0 { completion(t) } else { completion(nil) }
+        }
+        let opened = panels.first
+        browserWindows? { [weak self] answer in
+            guard let self, opened != nil, panels.first === opened else { return }
+            browser = answer
+            for panel in panels { (panel.contentView as? SelectionView)?.refreshHighlight() }
         }
     }
 
@@ -50,15 +68,15 @@ final class TargetPicker {
             let panel = PickerPanel(frame: frame)
             let view = SelectionView(frame: NSRect(origin: .zero, size: frame.size), mode: mode)
             view.onDone = { [weak self] outcome in self?.handle(outcome, on: display) }
-            if mode == .target, hoverArea != nil {
+            if mode == .target {
                 view.hover = { [weak self] viewPoint in
-                    let global = CaptureGeometry.global(
-                        CGRect(origin: CaptureGeometry.flip(viewPoint, height: frame.height), size: .zero),
-                        in: display.bounds).origin
-                    guard let area = self?.hoverArea?(global) else { return nil }
-                    let local = CaptureGeometry.local(area, in: display.bounds)
-                        .intersection(CGRect(origin: .zero, size: display.bounds.size))
-                    return local.isEmpty ? nil : CaptureGeometry.flip(local, height: frame.height)
+                    let local = CaptureGeometry.flip(viewPoint, height: frame.height)
+                    let point = CGPoint(x: display.bounds.minX + local.x, y: display.bounds.minY + local.y)
+                    guard let self, var hint = CaptureGeometry.hint(at: point, windows: windows, browser: browser,
+                                                                    displays: displays) else { return nil }
+                    hint.rect = CaptureGeometry.flip(CaptureGeometry.local(hint.rect, in: display.bounds),
+                                                     height: frame.height)
+                    return hint
                 }
             }
             panel.contentView = view
@@ -70,6 +88,11 @@ final class TargetPicker {
         for panel in panels where panel !== key { panel.orderFrontRegardless() }
         key.makeKeyAndOrderFront(nil)
         NSCursor.crosshair.push()
+        // A window can be under the pointer before it ever moves.
+        if key.frame.contains(mouse) {
+            (key.contentView as? SelectionView)?.point(at: NSPoint(x: mouse.x - key.frame.minX,
+                                                                  y: mouse.y - key.frame.minY))
+        }
     }
 
     /// `outcome` is in the view's coordinates (bottom-left origin); nil cancels.
@@ -99,6 +122,27 @@ final class TargetPicker {
         panels = []
         // Let the overlays leave the screen before anything captures it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { finish(result) }
+    }
+
+    // MARK: Windows
+
+    /// Every app's ordinary windows on screen (layer 0) except ours, front to back, in CG global points.
+    static func onScreenWindows() -> [ScreenWindow] {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = ProcessInfo.processInfo.processIdentifier
+        return list.compactMap { info in
+            guard info[kCGWindowLayer as String] as? Int == 0,
+                  info[kCGWindowAlpha as String] as? Double ?? 1 > 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != own,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  // Apps keep slivers and helper windows on screen that nobody means to record.
+                  frame.width >= 40, frame.height >= 40 else { return nil }
+            let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier?.lowercased() ?? ""
+            return ScreenWindow(app: info[kCGWindowOwnerName as String] as? String ?? "Window", frame: frame,
+                                isBrowser: id.hasPrefix("com.google.chrome") || id.hasPrefix("org.chromium."))
+        }
     }
 
     // MARK: Displays
@@ -153,11 +197,13 @@ private final class SelectionView: NSView {
 
     let mode: Mode
     var onDone: ((Outcome?) -> Void)?
-    /// View point → area to highlight (view coordinates).
-    var hover: ((NSPoint) -> NSRect?)?
+    /// View point → what to highlight there (view coordinates).
+    var hover: ((NSPoint) -> WindowHint?)?
     private var start: NSPoint?
     private var current: NSPoint?
-    private var highlight: NSRect?
+    private(set) var highlight: WindowHint?
+    /// Where the pointer last was on this display; nil once it leaves.
+    private var pointer: NSPoint?
     private var finished = false
     private var bar: NSView?
 
@@ -180,7 +226,20 @@ private final class SelectionView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds,
+                                       options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                                       owner: self))
+    }
+
+    /// The pointer is at `point`: highlight what is there.
+    func point(at point: NSPoint?) {
+        pointer = point
+        refreshHighlight()
+    }
+
+    func refreshHighlight() {
+        let hint = pointer.flatMap { hover?($0) }
+        if hint != highlight { highlight = hint; needsDisplay = true }
     }
 
     /// The drag so far, kept inside this display, in view coordinates.
@@ -193,15 +252,21 @@ private final class SelectionView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard let hover, start == nil else { return }
-        let area = hover(convert(event.locationInWindow, from: nil))
-        if area != highlight { highlight = area; needsDisplay = true }
+        guard start == nil else { return }
+        point(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        guard start == nil else { return }
+        point(at: nil)
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         // A click on the bar's background (not its button) is not the start of a drag.
         if let bar, bar.frame.contains(point) { return }
+        // The click takes what is under this point, whether or not the pointer was seen moving here.
+        self.point(at: point)
         start = point
         current = start
         needsDisplay = true
@@ -224,7 +289,7 @@ private final class SelectionView: NSView {
         // A click, not a drag.
         switch mode {
         case .region: done(.area(bounds, .region))
-        case .target: if let highlight { done(.area(highlight, .target)) }
+        case .target: if let highlight { done(.area(highlight.rect, .target)) }
         }
     }
 
@@ -277,7 +342,7 @@ private final class SelectionView: NSView {
         bounds.fill()
 
         guard let rect = selection, rect.width > 0, rect.height > 0 else {
-            if let highlight { clear(highlight, label: nil) }
+            if let highlight { show(highlight) }
             if mode == .region {
                 hint("Drag to capture a region · click for full screen · Esc to cancel",
                      at: NSPoint(x: bounds.midX, y: bounds.midY))
@@ -285,6 +350,17 @@ private final class SelectionView: NSView {
             return
         }
         clear(rect, label: "\(Int(rect.width)) × \(Int(rect.height))")
+    }
+
+    private func show(_ hint: WindowHint) {
+        NSColor.clear.setFill()
+        hint.rect.fill(using: .copy)
+        NSColor.controlAccentColor.setStroke()
+        let border = NSBezierPath(rect: hint.rect.insetBy(dx: 1.5, dy: 1.5))
+        border.lineWidth = 3
+        border.stroke()
+        // In the middle, where neither the menu bar nor the bar can cover it.
+        self.hint(hint.label, at: NSPoint(x: hint.rect.midX, y: hint.rect.midY))
     }
 
     private func clear(_ rect: NSRect, label: String?) {
