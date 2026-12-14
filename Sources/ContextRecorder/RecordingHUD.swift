@@ -17,7 +17,6 @@ final class RecordingHUDController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
         panel.level = .floating
         panel.hidesOnDeactivate = false
@@ -29,6 +28,8 @@ final class RecordingHUDController {
         host.view.wantsLayer = true
         host.view.layer?.backgroundColor = .clear
         panel.contentViewController = host
+        // Size the panel before restoring its frame: resizing from empty afterwards moves it on every launch.
+        panel.setContentSize(host.view.fittingSize)
         // New name: frames saved for the old, taller panel would place this one oddly.
         panel.setFrameAutosaveName("RecordingHUD.compact")
 
@@ -115,6 +116,11 @@ struct RecordingHUD: View {
         .background(VisualEffect(material: .hudWindow).clipShape(.capsule))
         .overlay(Capsule().strokeBorder(.separator.opacity(0.5), lineWidth: 0.5))
         .fixedSize()
+        // SwiftUI content never starts a window-background drag, so ask for one. The buttons still take
+        // their own clicks.
+        .contentShape(.capsule)
+        .gesture(WindowDragGesture())
+        .allowsWindowActivationEvents(true)
         .onHover { h in withAnimation(.easeOut(duration: 0.14)) { hovering = h } }
         .animation(.snappy(duration: 0.2), value: recorder.liveMarks.count)
         .contextMenu {
