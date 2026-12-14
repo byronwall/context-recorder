@@ -22,6 +22,8 @@ APP = TMP / "Context Recorder UI Test.app"
 PID_FILE = TMP / "ui-test.pid"
 APP_ID = "com.byronwall.ContextRecorder.UITest"
 SOURCE = Path.home() / "Movies" / "ContextRecorder"
+# The Command Line Tools' default SDK (27.x) needs a SwiftUIMacros plugin they don't ship.
+os.environ.setdefault("SDKROOT", "/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk")
 REQUIRED = ("2026-10-13_00-57-10", "2026-10-13_20-48-53")
 SILENT = ("2026-10-12_22-42-47", "2026-10-12_22-51-23")
 # The empty-transcript sessions only matter to the transcript checks; copy them when the library still has them.

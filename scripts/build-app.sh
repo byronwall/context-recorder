@@ -5,6 +5,8 @@
 # INSTALL_DIR= to skip). If the app is running, it's quit first. Launches after installing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The Command Line Tools' default SDK (27.x) needs a SwiftUIMacros plugin they don't ship.
+export SDKROOT="${SDKROOT:-/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk}"
 
 IDENTITY="${CODESIGN_IDENTITY:-RegionShot Local Development}"
 # Launchers such as Raycast and Spotlight show the bundle file name, so it has the space.
