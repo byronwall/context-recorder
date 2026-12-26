@@ -132,7 +132,7 @@ struct RegionSelectorCheck {
             let name = "picker \(gesture.rawValue)"
             var completed = false
             var target: CaptureTarget?
-            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: []) {
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: { [] }) {
                 target = $0
                 completed = true
             }
@@ -200,13 +200,14 @@ struct RegionSelectorCheck {
         picker.browserWindows = { reply = $0 }
 
         enum HintGesture: String, CaseIterable {
-            case window, cutToDisplay, pageAfterLateAnswer, answerDuringClick, browserWithoutAnswer, dragFromWindow
+            case window, cutToDisplay, pageAfterLateAnswer, answerDuringClick, browserWithoutAnswer, dragFromWindow, otherDesktop
         }
         for gesture in HintGesture.allCases {
             let name = "hint \(gesture.rawValue)"
             var target: CaptureTarget?
+            var desktop = windows
             reply = nil
-            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: windows) { target = $0 }
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: { desktop }) { target = $0 }
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             let panels = visiblePanels()
             checkShown(panels, name)
@@ -259,6 +260,19 @@ struct RegionSelectorCheck {
                 reply?(answer)
                 check("Google Chrome", chromeWindow)
                 mouse(.leftMouseUp, at: point, in: panel)
+            case .otherDesktop:
+                // The other desktop has only a Chrome window, with the same frame as the one here.
+                let point = hover(800, 500, shows: "Notes", CGRect(x: 700, y: 400, width: 300, height: 300))
+                let staleReply = reply
+                desktop = [windows[2]]
+                notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+                check("Google Chrome", chromeWindow)
+                staleReply?(answer)
+                check("Google Chrome", chromeWindow)
+                reply?(answer)
+                check("Chrome viewport", chromePage)
+                expected = chromePage
+                click(point)
             case .browserWithoutAnswer:
                 expected = chromeWindow
                 click(hover(200, 500, shows: "Google Chrome", chromeWindow))

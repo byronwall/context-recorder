@@ -11,8 +11,12 @@ final class TargetPicker {
     /// are up (or never, and then a browser window is highlighted like any other).
     var browserWindows: ((@escaping ([BrowserWindow]) -> Void) -> Void)?
     /// The windows under the overlays, front to back, and what the browser said about its own.
+    private var readWindows: () -> [ScreenWindow] = { [] }
     private var windows: [ScreenWindow] = []
     private var browser: [BrowserWindow] = []
+    /// Counts the hint reads, so only the answer to the latest one is used.
+    private var hintRead = 0
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     private var panels: [PickerPanel] = []
     private var finish: ((Result?) -> Void)?
@@ -31,20 +35,45 @@ final class TargetPicker {
     /// ones the pointer can highlight.
     func pickTarget(displays: [DisplayGeometry] = TargetPicker.displays(),
                     primaryHeight: CGFloat = TargetPicker.primaryHeight,
-                    windows: [ScreenWindow] = TargetPicker.onScreenWindows(),
+                    windows: @escaping () -> [ScreenWindow] = TargetPicker.onScreenWindows,
                     completion: @escaping (CaptureTarget?) -> Void) {
         guard panels.isEmpty else { return completion(nil) }
-        self.windows = windows
+        readWindows = windows
+        // The first highlight, for a pointer that is already on a window, needs the windows.
+        self.windows = windows()
         browser = []
         open(displays, primaryHeight: primaryHeight, mode: .target) {
             if case .target(let t)? = $0 { completion(t) } else { completion(nil) }
         }
-        let opened = panels.first
-        browserWindows? { [weak self] answer in
-            guard let self, opened != nil, panels.first === opened else { return }
-            browser = answer
-            for panel in panels { (panel.contentView as? SelectionView)?.refreshHighlight() }
+        guard isOpen else { return }
+        askBrowser()
+        // The overlays stay up on every desktop (Space); the windows under them don't.
+        observe(NSWorkspace.shared.notificationCenter, NSWorkspace.activeSpaceDidChangeNotification) { [weak self] in
+            guard let self else { return }
+            self.windows = readWindows()
+            browser = []
+            refreshHighlights()
+            askBrowser()
         }
+    }
+
+    private func askBrowser() {
+        hintRead += 1
+        let read = hintRead
+        browserWindows? { [weak self] answer in
+            guard let self, isOpen, hintRead == read else { return }
+            browser = answer
+            refreshHighlights()
+        }
+    }
+
+    private func refreshHighlights() {
+        for panel in panels { (panel.contentView as? SelectionView)?.refreshHighlight() }
+    }
+
+    /// Runs `react` on each notification until the picker closes.
+    private func observe(_ center: NotificationCenter, _ name: Notification.Name, react: @escaping () -> Void) {
+        observers.append((center, center.addObserver(forName: name, object: nil, queue: .main) { _ in react() }))
     }
 
     /// Region shot on one display; completion gets the region in CG global points (the whole display for
@@ -117,6 +146,8 @@ final class TargetPicker {
     private func done(_ result: Result?) {
         guard let finish else { return }
         self.finish = nil
+        for (center, observer) in observers { center.removeObserver(observer) }
+        observers = []
         NSCursor.pop()
         for panel in panels { panel.orderOut(nil) }
         panels = []
