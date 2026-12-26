@@ -10,8 +10,10 @@ import Network
 ///                       window (last-focused first), where metrics holds the active page's screenX, screenY,
 ///                       outerWidth, outerHeight, innerWidth, innerHeight and devicePixelRatio
 ///                   {"type":"page-capture", "id", "data"}      base64 MHTML of the page, after a snapshot with capturePage
-/// App → extension:  {"type":"snapshot", "id", "capturePage"}   "what's under the mouse right now?" (+ save the page)
+/// App → extension:  {"type":"snapshot", "id", "payload", "capturePage"}  "what's under the mouse right now?" (+ save the page)
+///                       payload: `CaptureGeometry.pagePayload`; its windowBounds picks the browser window
 ///                   {"type":"region", "id", "payload"}         "which elements are inside this screen rectangle?"
+///                       payload: the snapshot's, with rect and the tabId from the snapshot's reply
 ///                   {"type":"viewports", "id"}                 "where are the browser windows and their pages?"
 ///                   {"type":"reload"}                          reload from disk (the app installed newer files)
 ///

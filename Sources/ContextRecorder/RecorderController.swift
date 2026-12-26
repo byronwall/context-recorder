@@ -301,6 +301,7 @@ final class RecorderController {
                 // Ask the same page which elements sit inside the selected rectangle (CG global points).
                 var payload = pagePayload
                 payload["rect"] = ["x": selection.minX, "y": selection.minY, "width": selection.width, "height": selection.height]
+                if case .number(let tab)? = snapshot["tabId"] { payload["tabId"] = tab }
                 // Pointer position the page saw at keypress (the overlay may since have hidden it from the page).
                 if case .number(let cx)? = snapshot["mouse"]?["clientX"], case .number(let cy)? = snapshot["mouse"]?["clientY"] {
                     payload["mouseClient"] = ["clientX": cx, "clientY": cy]

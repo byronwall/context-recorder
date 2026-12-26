@@ -164,6 +164,25 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
                 == WindowHint(rect: shown, label: "Chrome viewport"))
     }
 
+    @Test func markIsAboutTheBrowserWindowUnderThePointer() {
+        let displays = [DisplayGeometry(id: 1, bounds: mainCG, scale: 2)]
+        let front = CGRect(x: 0, y: 40, width: 700, height: 900), back = CGRect(x: 750, y: 40, width: 700, height: 900)
+        let windows = [ScreenWindow(app: "Google Chrome", frame: front, isBrowser: true),
+                       ScreenWindow(app: "Notes", frame: CGRect(x: 1200, y: 40, width: 300, height: 300)),
+                       ScreenWindow(app: "Google Chrome", frame: back, isBrowser: true)]
+        func bounds(_ x: CGFloat, _ y: CGFloat) -> [String: CGFloat]? {
+            CaptureGeometry.pagePayload(pointer: CGPoint(x: x, y: y), windows: windows, displays: displays)["windowBounds"]
+                as? [String: CGFloat]
+        }
+        let backBounds: [String: CGFloat] = ["left": 750, "top": 40, "width": 700, "height": 900]
+        let frontBounds: [String: CGFloat] = ["left": 0, "top": 40, "width": 700, "height": 900]
+        #expect(bounds(800, 500) == backBounds)
+        #expect(bounds(100, 500) == frontBounds)
+        // On another app's window, or on none: the front Chrome window.
+        #expect(bounds(1250, 100) == frontBounds)
+        #expect(bounds(720, 10) == frontBounds)
+    }
+
     @Test func outlineSitsOutsideTheRect() {
         let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
         let o = CaptureGeometry.outline(for: rect, on: mainCG, width: 2)

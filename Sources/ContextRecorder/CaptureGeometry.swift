@@ -124,7 +124,7 @@ enum CaptureGeometry {
     }
 
     /// What a mark asks the extension with the pointer at `pointer` (CG global, the space of the page's
-    /// `screenX`/`screenY`). It is about the browser window under the pointer, or the
+    /// `screenX`/`screenY`). `windowBounds` is the browser window it is about: the one under the pointer, or the
     /// front one when the pointer is on something else. `screenScale` is that window's scale, so the page can
     /// convert screen points to its own. A region request reuses this payload, so both read the page alike.
     /// `windows` is front to back.
@@ -135,6 +135,9 @@ enum CaptureGeometry {
             ?? pointer.flatMap { display(at: $0, in: displays)?.scale } ?? displays.first?.scale ?? 2
         var payload: [String: Any] = ["screenScale": scale]
         if let pointer { payload["mouseScreen"] = ["x": pointer.x, "y": pointer.y] }
+        if let f = window?.frame {
+            payload["windowBounds"] = ["left": f.minX, "top": f.minY, "width": f.width, "height": f.height]
+        }
         return payload
     }
 

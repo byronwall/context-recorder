@@ -65,7 +65,7 @@ async function handle(msg) {
   let data;
   let tab;
   try {
-    [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    tab = await requestedTab(msg.payload);
     if (!tab || tab.id === undefined) {
       data = { error: "no active tab" };
     } else {
@@ -96,22 +96,41 @@ async function handle(msg) {
   }
 }
 
+// The page a request is about: the snapshot's own tab for a region, or else the page of the window at
+// `windowBounds` (Chrome's bounds and the window server's agree to within a few points), or else the
+// last-focused window's.
+async function requestedTab({ tabId, windowBounds: at } = {}) {
+  if (tabId !== undefined) return chrome.tabs.get(tabId);
+  if (at) {
+    const [match] = (await browserWindows(["normal", "popup"]))
+      .map((w) => ({ w, off: Math.max(...["left", "top", "width", "height"].map((k) => Math.abs(w[k] - at[k]))) }))
+      .filter(({ off }) => off <= 4)
+      .sort((a, b) => a.off - b.off);
+    if (match) return match.w.tabs.find((t) => t.active);
+  }
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab;
+}
+
+// The windows of these types on screen, last-focused first: it is the one in front when two have the same bounds.
+async function browserWindows(windowTypes) {
+  const [windows, focused] = await Promise.all([
+    chrome.windows.getAll({ populate: true, windowTypes }),
+    chrome.windows.getLastFocused({ windowTypes }).catch(() => undefined),
+  ]);
+  return windows
+    .filter((w) => w.state !== "minimized")
+    .sort((a, b) => (b.id === focused?.id) - (a.id === focused?.id));
+}
+
 // Where each browser window and its page sit on screen, for the app's hover hints. The app turns a page's
 // sizes into a screen rectangle; a window whose page can't be asked (chrome:// etc.) is listed with bounds only.
 async function viewports() {
-  const [windows, focused] = await Promise.all([
-    chrome.windows.getAll({ populate: true, windowTypes: ["normal"] }),
-    chrome.windows.getLastFocused().catch(() => undefined),
-  ]);
-  // Last-focused first: it is the one in front when two windows have the same bounds.
-  windows.sort((a, b) => (b.id === focused?.id) - (a.id === focused?.id));
-  const list = windows
-    .filter((w) => w.state !== "minimized")
-    .map(async ({ id, left, top, width, height, tabs }) => {
-      const tab = tabs.find((t) => t.active);
-      const metrics = tab && /^(https?|file):/.test(tab.url) ? await pageMetrics(tab.id) : undefined;
-      return { id, left, top, width, height, metrics };
-    });
+  const list = (await browserWindows(["normal"])).map(async ({ id, left, top, width, height, tabs }) => {
+    const tab = tabs.find((t) => t.active);
+    const metrics = tab && /^(https?|file):/.test(tab.url) ? await pageMetrics(tab.id) : undefined;
+    return { id, left, top, width, height, metrics };
+  });
   return { windows: await Promise.all(list) };
 }
 
