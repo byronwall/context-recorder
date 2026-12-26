@@ -183,6 +183,20 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
         #expect(bounds(720, 10) == frontBounds)
     }
 
+    @Test func pageBesideASidePanelGivesTheWindow() {
+        let frame = CGRect(x: 100, y: 50, width: 1200, height: 900)
+        func hint(innerWidth: CGFloat) -> WindowHint? {
+            let page = PageMetrics(screenX: 100, screenY: 50, outerWidth: 1200, outerHeight: 900, innerWidth: innerWidth,
+                                   innerHeight: 813, devicePixelRatio: 2)
+            return CaptureGeometry.hint(at: CGPoint(x: 500, y: 500),
+                                        windows: [ScreenWindow(app: "Google Chrome", frame: frame, isBrowser: true)],
+                                        browser: [BrowserWindow(left: 100, top: 50, width: 1200, height: 900, metrics: page)],
+                                        displays: [DisplayGeometry(id: 1, bounds: mainCG, scale: 2)])
+        }
+        #expect(hint(innerWidth: 880) == WindowHint(rect: frame, label: "Google Chrome"))
+        #expect(hint(innerWidth: 1200)?.label == "Chrome viewport")
+    }
+
     @Test func outlineSitsOutsideTheRect() {
         let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
         let o = CaptureGeometry.outline(for: rect, on: mainCG, width: 2)

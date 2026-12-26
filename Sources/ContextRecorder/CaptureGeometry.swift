@@ -105,11 +105,14 @@ enum CaptureGeometry {
     }
 
     /// The page area of a browser window in CG global points, from the window geometry formula `page.js`
-    /// uses (`viewportOrigin`): the browser's toolbars are above the page and its sides are equal. Page
-    /// zoom is `devicePixelRatio / displayScale`.
-    static func viewportRect(metrics m: PageMetrics, displayScale: CGFloat) -> CGRect {
+    /// uses (`viewportOrigin`): the browser's toolbars are above the page, which fills the window's width.
+    /// Page zoom is `devicePixelRatio / displayScale`. nil when the page is not as wide as the window: a side
+    /// panel or DevTools is on one side, and the sizes don't say which.
+    static func viewportRect(metrics m: PageMetrics, displayScale: CGFloat) -> CGRect? {
         let zoom = m.devicePixelRatio / displayScale
         let width = m.innerWidth * zoom, height = m.innerHeight * zoom
+        // Chrome reports whole CSS pixels, so a zoomed page can be off by one of them.
+        guard abs(m.outerWidth - width) <= max(4, zoom) else { return nil }
         return CGRect(x: m.screenX + (m.outerWidth - width) / 2, y: m.screenY + m.outerHeight - height,
                       width: width, height: height)
     }
@@ -158,8 +161,8 @@ enum CaptureGeometry {
            distance(match.bounds) <= 4, let metrics = match.metrics {
             let scale = scale(of: window.frame, displays: displays) ?? display.scale
             // Inside its own window, whatever the page claims (DevTools device emulation changes the sizes).
-            let page = viewportRect(metrics: metrics, displayScale: scale).intersection(window.frame)
-            if !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
+            if let page = viewportRect(metrics: metrics, displayScale: scale)?.intersection(window.frame),
+               !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
         }
         let shown = hint.rect.intersection(display.bounds)
         // Chrome reports ratios like 2.4999949 for 125%: an edge that close to a whole point is on it.
