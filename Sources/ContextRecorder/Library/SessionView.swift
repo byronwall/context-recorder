@@ -7,13 +7,15 @@ struct SessionView: View {
     var title: String
     @Environment(RecorderController.self) private var recorder
     @State private var showInspector = true
-    @State private var copiedAll = false
 
     var body: some View {
         if model.data == nil && model.loadError == nil {
             SessionPendingView(folder: model.folder)
                 .navigationTitle(title)
-                .toolbar { sessionMenu }
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) { copyPath }
+                    sessionMenu
+                }
         } else {
             loaded
         }
@@ -98,16 +100,11 @@ struct SessionView: View {
             .help("Send this session's marks to a project's Product Grid")
             .disabled(model.marks.isEmpty)
 
-            Button {
-                copy(model.markdown)
-                withAnimation { copiedAll = true }
-                Task { try? await Task.sleep(for: .seconds(1.4)); withAnimation { copiedAll = false } }
-            } label: {
-                Label(copiedAll ? "Copied" : "Copy All as Markdown", systemImage: copiedAll ? "checkmark" : "doc.on.doc")
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .help("Copy every mark as Markdown, for an agent or an issue")
-            .disabled(model.marks.isEmpty)
+            copyPath
+
+            CopyButton(title: "Copy All as Markdown", symbol: "doc.on.doc") { model.markdown }
+                .help("Copy every mark as Markdown, for an agent or an issue")
+                .disabled(model.marks.isEmpty)
         }
         if CloudState.shared.configured, model.data != nil, !recorder.processing.contains(model.folder) {
             ToolbarItem(placement: .primaryAction) {
@@ -119,6 +116,12 @@ struct SessionView: View {
             Button { withAnimation { showInspector.toggle() } } label: { Label("Marks", systemImage: "sidebar.trailing") }
                 .help(showInspector ? "Hide marks" : "Show marks")
         }
+    }
+
+    private var copyPath: some View {
+        CopyButton(title: "Copy Folder Path", symbol: "folder") { model.folder.path }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            .help("Copy folder path (⌥⌘C)\n\(model.folder.path)")
     }
 
     @ToolbarContentBuilder private var sessionMenu: some ToolbarContent {
@@ -140,8 +143,6 @@ struct SessionView: View {
                     Button("Build Canvas", systemImage: "rectangle.split.3x1") { model.buildCanvas() }
                     Button("Build from a Chosen Area…", systemImage: "crop") { model.chooseCanvasBox() }
                 }
-                Divider()
-                Button("Copy Folder Path", systemImage: "link") { copy(model.folder.path) }
                 if model.data != nil, CloudState.shared.configured {
                     Divider()
                     CloudMenuItems(folder: model.folder)
@@ -175,6 +176,30 @@ struct SessionView: View {
             apps == 1 ? "1 app" : "\(apps) apps",
             model.transcript.isEmpty ? "Silent" : "Narrated",
         ].joined(separator: " · ")
+    }
+}
+
+/// A toolbar button that copies `text` and shows a check mark for a moment.
+private struct CopyButton: View {
+    var title: String
+    var symbol: String
+    var text: () -> String
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            copy(text())
+            withAnimation { copied = true }
+            Task { try? await Task.sleep(for: .seconds(1.4)); withAnimation { copied = false } }
+        } label: {
+            Label {
+                Text(copied ? "Copied" : title)
+            } icon: {
+                // One width for both symbols, so the toolbar holds still.
+                Image(systemName: copied ? "checkmark" : symbol).frame(width: 20)
+            }
+            .contentTransition(.symbolEffect(.replace))
+        }
     }
 }
 
