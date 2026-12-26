@@ -132,7 +132,7 @@ struct RegionSelectorCheck {
             let name = "picker \(gesture.rawValue)"
             var completed = false
             var target: CaptureTarget?
-            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: []) {
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: { [] }) {
                 target = $0
                 completed = true
             }
@@ -200,13 +200,14 @@ struct RegionSelectorCheck {
         picker.browserWindows = { reply = $0 }
 
         enum HintGesture: String, CaseIterable {
-            case window, cutToDisplay, pageAfterLateAnswer, browserWithoutAnswer, dragFromWindow
+            case window, cutToDisplay, pageAfterLateAnswer, answerDuringClick, browserWithoutAnswer, dragFromWindow, otherDesktop
         }
         for gesture in HintGesture.allCases {
             let name = "hint \(gesture.rawValue)"
             var target: CaptureTarget?
+            var desktop = windows
             reply = nil
-            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: windows) { target = $0 }
+            picker.pickTarget(displays: [main, second], primaryHeight: primaryHeight, windows: { desktop }) { target = $0 }
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
             let panels = visiblePanels()
             checkShown(panels, name)
@@ -251,6 +252,27 @@ struct RegionSelectorCheck {
                 check("Chrome viewport", chromePage)
                 expected = chromePage
                 click(point)
+            case .answerDuringClick:
+                // The click records what was highlighted when the button went down.
+                expected = chromeWindow
+                let point = hover(200, 500, shows: "Google Chrome", chromeWindow)
+                mouse(.leftMouseDown, at: point, in: panel)
+                reply?(answer)
+                check("Google Chrome", chromeWindow)
+                mouse(.leftMouseUp, at: point, in: panel)
+            case .otherDesktop:
+                // The other desktop has only a Chrome window, with the same frame as the one here.
+                let point = hover(800, 500, shows: "Notes", CGRect(x: 700, y: 400, width: 300, height: 300))
+                let staleReply = reply
+                desktop = [windows[2]]
+                notifications.post(name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+                check("Google Chrome", chromeWindow)
+                staleReply?(answer)
+                check("Google Chrome", chromeWindow)
+                reply?(answer)
+                check("Chrome viewport", chromePage)
+                expected = chromePage
+                click(point)
             case .browserWithoutAnswer:
                 expected = chromeWindow
                 click(hover(200, 500, shows: "Google Chrome", chromeWindow))
@@ -263,6 +285,31 @@ struct RegionSelectorCheck {
             checkDismissed(name)
             require(target == CaptureTarget(displayID: second.id, rect: expected),
                     "\(name): incorrect target \(String(describing: target))")
+            print("PASS: \(name)")
+        }
+
+        // Displays rearranged with an overlay up: both modes close as if Esc was pressed. macOS posts the same
+        // notification when nothing moved, and then they stay.
+        var layout = [main, second]
+        picker.layout = { layout }
+        for name in ["layout change, region selector", "layout change, target picker"] {
+            layout = [main, second]
+            var cancelled = false
+            if name.hasSuffix("selector") {
+                picker.pickRegion(on: main) { cancelled = $0 == nil }
+            } else {
+                picker.pickTarget(displays: layout, primaryHeight: primaryHeight, windows: { windows }) { cancelled = $0 == nil }
+            }
+            func screensChanged() {
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: app)
+            }
+            screensChanged()
+            require(picker.isOpen, "\(name): closed although no display changed")
+            layout[1].bounds.origin.x = -1280
+            screensChanged()
+            require(!picker.isOpen, "\(name): still open on the old layout")
+            checkDismissed(name)
+            require(cancelled, "\(name): completion did not report a cancel")
             print("PASS: \(name)")
         }
     }

@@ -48,6 +48,8 @@ final class RecorderController {
     @ObservationIgnored var recordedWindows: () -> Set<CGWindowID> = { [] }
 
     var isRecording: Bool { phase == .starting || phase == .recording }
+    /// The target picker or the region selector is up.
+    var isPicking: Bool { picker.isOpen }
     var isBusy: Bool { phase == .starting || phase == .stopping }
 
     /// The recording was saved and processing has started. The library opens it.
@@ -62,8 +64,8 @@ final class RecorderController {
     @ObservationIgnored private var reloadRequested: Set<String> = []
     @ObservationIgnored private let picker = TargetPicker()
     @ObservationIgnored private let outline = RecordingOutline()
-    /// The display being recorded, as it was laid out when recording started.
-    @ObservationIgnored private var recordedDisplay: DisplayGeometry?
+    /// What is being recorded. Look its display up by ID when you need it: the layout can change meanwhile.
+    @ObservationIgnored private var target: CaptureTarget?
     @ObservationIgnored private var session: Session?
     @ObservationIgnored private var activity: ActivityLog?
     @ObservationIgnored private var timer: Timer?
@@ -74,6 +76,10 @@ final class RecorderController {
         self.canRecord = canRecord
         self.isolatedRoot = isolatedRoot
         guard canRecord else { return }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.phase == .recording { self?.showOutline() } }
+        }
         recorder.onError = { [weak self] error in self?.handleError(error) }
         recorder.onAudioLevel = { [weak self] level in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.addMicLevel(level) } } }
@@ -131,11 +137,14 @@ final class RecorderController {
     /// Records `target` without asking (the picker's choice, or `--capture-target` in dev runs).
     func start(target: CaptureTarget) {
         guard canRecord, phase == .idle else { return }
-        guard let display = TargetPicker.display(target.displayID) else { NSSound.beep(); return }
+        guard let display = TargetPicker.display(target.displayID) else {
+            handleError(Recorder.displayGone)
+            return
+        }
         do {
             let session = try Session(root: isolatedRoot ?? Session.root,
                                       capture: CaptureInfo(target: target, display: display))
-            recordedDisplay = display
+            self.target = target
             self.session = session
             pageCaptureFolder = session.folder
             recordingFolder = session.folder
@@ -151,8 +160,7 @@ final class RecorderController {
                 do {
                     recorder.recordedOwnWindows = recordedWindows()
                     try await recorder.start(outputURL: session.videoURL, target: target, recordMicrophone: recordingMic)
-                    let area = CaptureGeometry.area(target.rect, displaySize: display.bounds.size)
-                    outline.show(area: CaptureGeometry.global(area, in: display.bounds), on: display)
+                    showOutline()
                     let activity = ActivityLog(url: session.folder.appendingPathComponent("activity.jsonl")) { [weak self] in
                         self?.recorder.currentOffset()
                     }
@@ -172,10 +180,18 @@ final class RecorderController {
         }
     }
 
+    /// Outlines the recorded area where its display is now.
+    private func showOutline() {
+        guard let target, let display = TargetPicker.display(target.displayID) else { return outline.hide() }
+        let area = CaptureGeometry.area(target.rect, displaySize: display.bounds.size)
+        outline.show(area: CaptureGeometry.global(area, in: display.bounds), on: display)
+    }
+
     /// Finishes the video, then starts processing and hands the folder to `onFinished`.
     func stop() {
         guard phase == .recording, let session else { return }
         phase = .stopping
+        picker.cancel() // a region selector belongs to its recording
         self.session = nil
         timer?.invalidate()
         timer = nil
@@ -195,6 +211,7 @@ final class RecorderController {
     /// Stop for quitting: finish the .mp4 so it's playable, start processing (it outlives the app), done.
     func stopForQuit() async {
         guard isRecording, let session else { return }
+        picker.cancel()
         self.session = nil
         timer?.invalidate()
         activity?.stop()
@@ -264,7 +281,7 @@ final class RecorderController {
             }
             return
         }
-        guard let display = recordedDisplay else { return }
+        guard let display = target.flatMap({ TargetPicker.display($0.displayID) }) else { NSSound.beep(); return }
         picker.pickRegion(on: display) { [weak self] selection in
             guard let self, let selection, self.session === session else { return }
             snapshotReady.notify(queue: .main) {
@@ -398,6 +415,8 @@ final class RecorderController {
         guard !showingError else { return }
         showingError = true
         defer { showingError = false }
+        // The overlays would cover the alert.
+        picker.cancel()
         let wasRecording = isRecording
         if phase == .starting {
             // Never got going: drop the empty folder so it doesn't litter the library.

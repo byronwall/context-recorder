@@ -52,12 +52,18 @@ swiftc Sources/ContextRecorder/TargetPicker.swift Sources/ContextRecorder/Captur
 tmp/region-selector-check
 ```
 
-For the ⌃⌥S selector it checks Escape, right-click cancellation, a full-screen click, and a region drag. For the Record picker it adds a simulated 1280 × 800 display right of the main one and checks Escape, right-click, a click without a drag (stays open), a drag on the second display, a drag past its edges, and its "Record this display" button. For the hover hints it injects made-up windows and browser answers and checks the highlight and the clicked target: the front window, a window cut to the display, a browser page after a late answer, a browser with no answer, and a drag that starts on a window. Both run against the production `TargetPicker`. It requires the foreground app to stay unchanged throughout, including no workspace activation notifications. Events go directly through the panels' `sendEvent`; nothing is posted system-wide, captured, or saved to the session library.
+For the ⌃⌥S selector it checks Escape, right-click cancellation, a full-screen click, and a region drag. For the Record picker it adds a simulated 1280 × 800 display right of the main one and checks Escape, right-click, a click without a drag (stays open), a drag on the second display, a drag past its edges, and its "Record this display" button. For the hover hints it injects made-up windows and browser answers and checks the highlight and the clicked target: the front window, a window cut to the display, a browser page after a late answer, an answer that comes while the button is down, a browser with no answer, a drag that starts on a window, and a switch to another desktop. It also checks that both modes close when the display layout changes. Both run against the production `TargetPicker`. It requires the foreground app to stay unchanged throughout, including no workspace activation notifications. Events go directly through the panels' `sendEvent`; nothing is posted system-wide, captured, or saved to the session library.
 
 To record without the picker, pass `--capture-target display` or `--capture-target x,y,w,h` (primary-display points, top-left origin) after `--` with `run --capture`. The app records that area for `--capture-seconds` (default 5), then stops:
 
 ```sh
 python3 scripts/ui-test/harness.py run --capture --session 2026-10-13_20-48-53 -- --capture-target 200,150,640,400 --capture-seconds 7
+```
+
+Add `--check-selector-stop` to stop with the ⌃⌥S selector open instead. It checks that the selector closes, that the next Record opens the target picker, and that Record pressed again closes it. Then the app exits (1 on a failure):
+
+```sh
+python3 scripts/ui-test/harness.py run --capture --session 2026-10-13_20-48-53 -- --capture-target 200,150,640,400 --capture-seconds 2 --check-selector-stop
 ```
 
 For GUI automation, use `launch`. It runs the debug executable from a small app bundle with bundle ID `com.byronwall.ContextRecorder.UITest` and display name **Context Recorder UI Test**. The CUA driver binds to this bundle by its full path under the supplied repository root. The harness records the launched PID and start time. `stop` verifies both before signaling, and checks again before force termination. It never searches for or kills processes by app name. If the test app has exited, `stop` removes the stale PID file.

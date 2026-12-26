@@ -7,14 +7,16 @@ import AppKit
 final class RecordingOutline {
     static let width: CGFloat = 2
     private var window: NSWindow?
+    private var shown: (frame: CGRect, hole: CGRect)?
 
     /// `area` and the display bounds are in CG global points.
     func show(area: CGRect, on display: DisplayGeometry, primaryHeight: CGFloat = TargetPicker.primaryHeight) {
-        hide()
         let outline = CaptureGeometry.outline(for: area, on: display.bounds, width: Self.width)
         let frame = CaptureGeometry.flip(outline.frame, height: primaryHeight)
         // The view's own coordinates: bottom-left origin at the window's corner.
         let hole = CaptureGeometry.flip(CaptureGeometry.local(outline.hole, in: outline.frame), height: frame.height)
+        if let shown, shown == (frame, hole) { return }
+        hide()
 
         let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
@@ -30,11 +32,13 @@ final class RecordingOutline {
         window.setFrame(frame, display: false)
         window.orderFrontRegardless()
         self.window = window
+        shown = (frame, hole)
     }
 
     func hide() {
         window?.orderOut(nil)
         window = nil
+        shown = nil
     }
 }
 

@@ -21,13 +21,15 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     static let maxWidth = 1920
     static let fps: Int32 = 15
+    static let displayGone = NSError(domain: "ContextRecorder", code: 1, userInfo: [
+        NSLocalizedDescriptionKey: "The chosen display is no longer connected"])
 
     /// Records `target`: the whole display, or its rect (cropped with `sourceRect`). The area is fixed for
     /// the whole recording.
     func start(outputURL: URL, target: CaptureTarget, recordMicrophone: Bool) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == target.displayID }) else {
-            throw NSError(domain: "ContextRecorder", code: 1, userInfo: [NSLocalizedDescriptionKey: "The chosen display is no longer connected"])
+            throw Self.displayGone
         }
         self.display = display
         let filter = contentFilter(content, display: display)

@@ -82,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// `--capture-target display|x,y,w,h` with `--capture`: records that area of the primary display (its
     /// points, top-left origin) without the picker for `--capture-seconds` (default 5), then stops.
+    /// `--check-selector-stop` stops with the region selector open instead, checks that Record works again
+    /// (see `checkSelectorStop`), and exits.
     private func startDevCapture() {
         let args = CommandLine.arguments
         func value(_ flag: String) -> String? {
@@ -92,7 +94,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let rect = n.count == 4 ? CGRect(x: n[0], y: n[1], width: n[2], height: n[3]) : nil
         let seconds = value("--capture-seconds").flatMap(Double.init) ?? 5
         recorder.start(target: CaptureTarget(displayID: main.id, rect: rect))
+        if args.contains("--check-selector-stop") {
+            Task { await checkSelectorStop(after: seconds + 1) }
+            return
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 1) { [weak self] in self?.recorder.stop() }
+    }
+
+    /// Stopping with the region selector open closes it, the next Record opens the target picker, and Record
+    /// once more closes that. Calls the hotkeys' actions; the hotkeys themselves are off in dev runs.
+    private func checkSelectorStop(after seconds: Double) async {
+        func require(_ condition: Bool, _ step: String) {
+            guard condition else {
+                fputs("FAIL: \(step)\n", stderr)
+                exit(1)
+            }
+            print("PASS: \(step)")
+        }
+        try? await Task.sleep(for: .seconds(seconds))
+        recorder.screenshot()
+        require(recorder.isRecording && recorder.isPicking, "the region selector opens during a recording")
+        recorder.toggle()
+        require(!recorder.isPicking, "stopping closes the region selector")
+        for _ in 0..<100 where recorder.phase != .idle { try? await Task.sleep(for: .milliseconds(100)) }
+        recorder.toggle()
+        require(recorder.phase == .idle && recorder.isPicking, "the next Record opens the target picker")
+        recorder.toggle()
+        require(recorder.phase == .idle && !recorder.isPicking, "Record in the target picker closes it")
+        NSApp.terminate(nil)
     }
 
     private func startDevRun(_ devLibraryFolder: URL) {
