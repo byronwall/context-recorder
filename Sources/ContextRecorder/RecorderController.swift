@@ -133,7 +133,10 @@ final class RecorderController {
     /// Records `target` without asking (the picker's choice, or `--capture-target` in dev runs).
     func start(target: CaptureTarget) {
         guard canRecord, phase == .idle else { return }
-        guard let display = TargetPicker.display(target.displayID) else { NSSound.beep(); return }
+        guard let display = TargetPicker.display(target.displayID) else {
+            handleError(Recorder.displayGone)
+            return
+        }
         do {
             let session = try Session(root: isolatedRoot ?? Session.root,
                                       capture: CaptureInfo(target: target, display: display))
