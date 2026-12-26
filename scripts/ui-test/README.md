@@ -60,6 +60,12 @@ To record without the picker, pass `--capture-target display` or `--capture-targ
 python3 scripts/ui-test/harness.py run --capture --session 2026-10-13_20-48-53 -- --capture-target 200,150,640,400 --capture-seconds 7
 ```
 
+Add `--check-selector-stop` to stop with the ⌃⌥S selector open instead. It checks that the selector closes, that the next Record opens the target picker, and that Record pressed again closes it. Then the app exits (1 on a failure):
+
+```sh
+python3 scripts/ui-test/harness.py run --capture --session 2026-10-13_20-48-53 -- --capture-target 200,150,640,400 --capture-seconds 2 --check-selector-stop
+```
+
 For GUI automation, use `launch`. It runs the debug executable from a small app bundle with bundle ID `com.byronwall.ContextRecorder.UITest` and display name **Context Recorder UI Test**. The CUA driver binds to this bundle by its full path under the supplied repository root. The harness records the launched PID and start time. `stop` verifies both before signaling, and checks again before force termination. It never searches for or kills processes by app name. If the test app has exited, `stop` removes the stale PID file.
 
 Check that `launch` succeeds before binding CUA. If a sandbox blocks `ps`, rerun with approved process access. The harness stops its child when identity checks fail. The test bundle exits without `--library`, so an argument-free reopen cannot use the real library. Each launch rechecks fixture and bundle paths for symlinks.

@@ -48,6 +48,8 @@ final class RecorderController {
     @ObservationIgnored var recordedWindows: () -> Set<CGWindowID> = { [] }
 
     var isRecording: Bool { phase == .starting || phase == .recording }
+    /// The target picker or the region selector is up.
+    var isPicking: Bool { picker.isOpen }
     var isBusy: Bool { phase == .starting || phase == .stopping }
 
     /// The recording was saved and processing has started. The library opens it.
@@ -176,6 +178,7 @@ final class RecorderController {
     func stop() {
         guard phase == .recording, let session else { return }
         phase = .stopping
+        picker.cancel() // a region selector belongs to its recording
         self.session = nil
         timer?.invalidate()
         timer = nil
@@ -195,6 +198,7 @@ final class RecorderController {
     /// Stop for quitting: finish the .mp4 so it's playable, start processing (it outlives the app), done.
     func stopForQuit() async {
         guard isRecording, let session else { return }
+        picker.cancel()
         self.session = nil
         timer?.invalidate()
         activity?.stop()
@@ -398,6 +402,8 @@ final class RecorderController {
         guard !showingError else { return }
         showingError = true
         defer { showingError = false }
+        // The overlays would cover the alert.
+        picker.cancel()
         let wasRecording = isRecording
         if phase == .starting {
             // Never got going: drop the empty folder so it doesn't litter the library.
