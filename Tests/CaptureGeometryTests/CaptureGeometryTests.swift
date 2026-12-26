@@ -137,6 +137,66 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
                                      displays: displays) == nil)
     }
 
+    /// Hint, point hit and region must read one Chrome window at one scale: that of the display holding most of it.
+    @Test(arguments: [
+        // 900 of 1300 points on ＠2x, pointer on the ＠1x display to the right; then to the left; then above.
+        ([rightCG], CGRect(x: 612, y: 150, width: 1300, height: 700), CGPoint(x: 1712, y: 537), CGFloat(2)),
+        ([leftCG], CGRect(x: -400, y: 150, width: 1300, height: 700), CGPoint(x: -200, y: 537), 2),
+        ([aboveCG], CGRect(x: 150, y: -300, width: 1000, height: 900), CGPoint(x: 650, y: -150), 2),
+        // Most of it on the ＠1x display, pointer on the ＠2x one.
+        ([rightCG], CGRect(x: 1112, y: 150, width: 1300, height: 700), CGPoint(x: 1312, y: 537), 1),
+        // One display: always that display's scale.
+        ([], CGRect(x: 100, y: 50, width: 1200, height: 900), CGPoint(x: 700, y: 400), 2),
+    ])
+    func markUsesTheHintsScale(others: [CGRect], frame: CGRect, pointer: CGPoint, scale: CGFloat) {
+        let displays = [DisplayGeometry(id: 1, bounds: mainCG, scale: 2)]
+            + others.map { DisplayGeometry(id: 2, bounds: $0, scale: 1) }
+        let windows = [ScreenWindow(app: "Google Chrome", frame: frame, isBrowser: true)]
+        let payload = CaptureGeometry.pagePayload(pointer: pointer, windows: windows, displays: displays)
+        #expect(payload["screenScale"] as? CGFloat == scale)
+        // A 100% page under 87 points of toolbar, as Chrome reports it at that scale.
+        let page = PageMetrics(screenX: frame.minX, screenY: frame.minY, outerWidth: frame.width, outerHeight: frame.height,
+                               innerWidth: frame.width, innerHeight: frame.height - 87, devicePixelRatio: scale)
+        let browser = [BrowserWindow(left: frame.minX, top: frame.minY, width: frame.width, height: frame.height, metrics: page)]
+        let under = CaptureGeometry.display(at: pointer, in: displays)!.bounds
+        let shown = CGRect(x: frame.minX, y: frame.minY + 87, width: frame.width, height: frame.height - 87).intersection(under)
+        #expect(CaptureGeometry.hint(at: pointer, windows: windows, browser: browser, displays: displays)
+                == WindowHint(rect: shown, label: "Chrome viewport"))
+    }
+
+    @Test func markIsAboutTheBrowserWindowUnderThePointer() {
+        let displays = [DisplayGeometry(id: 1, bounds: mainCG, scale: 2)]
+        let front = CGRect(x: 0, y: 40, width: 700, height: 900), back = CGRect(x: 750, y: 40, width: 700, height: 900)
+        let windows = [ScreenWindow(app: "Google Chrome", frame: front, isBrowser: true),
+                       ScreenWindow(app: "Notes", frame: CGRect(x: 1200, y: 40, width: 300, height: 300)),
+                       ScreenWindow(app: "Google Chrome", frame: back, isBrowser: true)]
+        func bounds(_ x: CGFloat, _ y: CGFloat) -> [String: CGFloat]? {
+            CaptureGeometry.pagePayload(pointer: CGPoint(x: x, y: y), windows: windows, displays: displays)["windowBounds"]
+                as? [String: CGFloat]
+        }
+        let backBounds: [String: CGFloat] = ["left": 750, "top": 40, "width": 700, "height": 900]
+        let frontBounds: [String: CGFloat] = ["left": 0, "top": 40, "width": 700, "height": 900]
+        #expect(bounds(800, 500) == backBounds)
+        #expect(bounds(100, 500) == frontBounds)
+        // On another app's window, or on none: the front Chrome window.
+        #expect(bounds(1250, 100) == frontBounds)
+        #expect(bounds(720, 10) == frontBounds)
+    }
+
+    @Test func pageBesideASidePanelGivesTheWindow() {
+        let frame = CGRect(x: 100, y: 50, width: 1200, height: 900)
+        func hint(innerWidth: CGFloat) -> WindowHint? {
+            let page = PageMetrics(screenX: 100, screenY: 50, outerWidth: 1200, outerHeight: 900, innerWidth: innerWidth,
+                                   innerHeight: 813, devicePixelRatio: 2)
+            return CaptureGeometry.hint(at: CGPoint(x: 500, y: 500),
+                                        windows: [ScreenWindow(app: "Google Chrome", frame: frame, isBrowser: true)],
+                                        browser: [BrowserWindow(left: 100, top: 50, width: 1200, height: 900, metrics: page)],
+                                        displays: [DisplayGeometry(id: 1, bounds: mainCG, scale: 2)])
+        }
+        #expect(hint(innerWidth: 880) == WindowHint(rect: frame, label: "Google Chrome"))
+        #expect(hint(innerWidth: 1200)?.label == "Chrome viewport")
+    }
+
     @Test func outlineSitsOutsideTheRect() {
         let rect = CGRect(x: 100, y: 100, width: 200, height: 100)
         let o = CaptureGeometry.outline(for: rect, on: mainCG, width: 2)

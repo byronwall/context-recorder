@@ -251,20 +251,28 @@ final class RecorderController {
     private func addMark(screenshot: Bool) {
         guard let session, let offset = recorder.currentOffset() else { NSSound.beep(); return }
         // Capture time + context at the keypress, before the region overlay takes focus.
-        let context = ContextProbe.capture()
+        var context = ContextProbe.capture()
         let wallTime = session.timestamp()
 
         // Ask the extension what's under the mouse *now* (only meaningful when Chrome is in front).
         let snapshotReady = DispatchGroup()
         var browser: JSONValue?
+        var pagePayload: [String: Any] = [:]
         let inChrome = context.bundleID.map(ContextProbe.chromeBundleIDs.contains) ?? false
         if inChrome {
             snapshotReady.enter()
             let id = "m\(session.nextIndex())-\(Int(offset))"
-            bridge.request("snapshot", id: id, payload: Self.pointerPayload(context: context), capturePage: true) { result in
+            let pointer = context.mouse.flatMap { m in m["x"].flatMap { x in m["y"].map { CGPoint(x: x, y: $0) } } }
+            pagePayload = CaptureGeometry.pagePayload(
+                pointer: pointer.map { CaptureGeometry.flip($0, height: TargetPicker.primaryHeight) },
+                windows: TargetPicker.onScreenWindows(), displays: TargetPicker.displays())
+            bridge.request("snapshot", id: id, payload: pagePayload, capturePage: true) { result in
                 browser = result
                 if let result, result["error"] == nil {
                     browser = result.setting("pageFile", .string("pages/\(id).mhtml"))
+                    // The probe reads the focused window's page; the mark is about the one under the pointer.
+                    context.browserURL = result["url"]?.stringValue ?? context.browserURL
+                    context.browserTitle = result["title"]?.stringValue ?? context.browserTitle
                 }
                 snapshotReady.leave()
             }
@@ -293,8 +301,10 @@ final class RecorderController {
                                        context: context, browser: browser)
                     return
                 }
-                // Ask the page which elements sit inside the selected rectangle.
-                var payload = Self.regionPayload(region: selection, display: display, context: context)
+                // Ask the same page which elements sit inside the selected rectangle (CG global points).
+                var payload = pagePayload
+                payload["rect"] = ["x": selection.minX, "y": selection.minY, "width": selection.width, "height": selection.height]
+                if case .number(let tab)? = snapshot["tabId"] { payload["tabId"] = tab }
                 // Pointer position the page saw at keypress (the overlay may since have hidden it from the page).
                 if case .number(let cx)? = snapshot["mouse"]?["clientX"], case .number(let cy)? = snapshot["mouse"]?["clientY"] {
                     payload["mouseClient"] = ["clientX": cx, "clientY": cy]
@@ -333,30 +343,6 @@ final class RecorderController {
     private func didAdd(_ mark: Mark, to session: Session) {
         guard session === self.session else { return }
         liveMarks = session.marks
-    }
-
-    /// Region in CG global points (top-left origin at the primary display, the space of the page's
-    /// `screenX`/`screenY`) + pointer position in the same space, so the page can line up screen and
-    /// viewport coordinates. The scale is the recorded display's, where the region is.
-    private static func regionPayload(region: CGRect, display: DisplayGeometry, context: MarkContext) -> [String: Any] {
-        var payload = pointerPayload(context: context)
-        payload["rect"] = ["x": region.minX, "y": region.minY, "width": region.width, "height": region.height]
-        payload["screenScale"] = display.scale
-        return payload
-    }
-
-    /// Pointer position at keypress in CG global points + the backing scale of the display under it, so
-    /// the page can find the element under the real pointer and convert screen coordinates to viewport
-    /// coordinates. On the primary display these are the same numbers as display points.
-    private static func pointerPayload(context: MarkContext) -> [String: Any] {
-        let displays = TargetPicker.displays()
-        var payload: [String: Any] = ["screenScale": displays.first?.scale ?? 2]
-        if let m = context.mouse, let x = m["x"], let y = m["y"] {
-            let p = CaptureGeometry.flip(CGPoint(x: x, y: y), height: TargetPicker.primaryHeight)
-            payload["mouseScreen"] = ["x": p.x, "y": p.y]
-            if let display = CaptureGeometry.display(at: p, in: displays) { payload["screenScale"] = display.scale }
-        }
-        return payload
     }
 
     // MARK: Processing

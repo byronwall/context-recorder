@@ -105,13 +105,43 @@ enum CaptureGeometry {
     }
 
     /// The page area of a browser window in CG global points, from the window geometry formula `page.js`
-    /// uses (`viewportOrigin`): the browser's toolbars are above the page and its sides are equal. Page
-    /// zoom is `devicePixelRatio / displayScale`.
-    static func viewportRect(metrics m: PageMetrics, displayScale: CGFloat) -> CGRect {
+    /// uses (`viewportOrigin`): the browser's toolbars are above the page, which fills the window's width.
+    /// Page zoom is `devicePixelRatio / displayScale`. nil when the page is not as wide as the window: a side
+    /// panel or DevTools is on one side, and the sizes don't say which.
+    static func viewportRect(metrics m: PageMetrics, displayScale: CGFloat) -> CGRect? {
         let zoom = m.devicePixelRatio / displayScale
         let width = m.innerWidth * zoom, height = m.innerHeight * zoom
+        // Chrome reports whole CSS pixels, so a zoomed page can be off by one of them.
+        guard abs(m.outerWidth - width) <= max(4, zoom) else { return nil }
         return CGRect(x: m.screenX + (m.outerWidth - width) / 2, y: m.screenY + m.outerHeight - height,
                       width: width, height: height)
+    }
+
+    /// The scale Chrome renders a window at: that of the display that holds most of it. nil without displays.
+    static func scale(of window: CGRect, displays: [DisplayGeometry]) -> CGFloat? {
+        func overlap(_ d: DisplayGeometry) -> CGFloat {
+            let shared = d.bounds.intersection(window)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        return displays.max { overlap($0) < overlap($1) }?.scale
+    }
+
+    /// What a mark asks the extension with the pointer at `pointer` (CG global, the space of the page's
+    /// `screenX`/`screenY`). `windowBounds` is the browser window it is about: the one under the pointer, or the
+    /// front one when the pointer is on something else. `screenScale` is that window's scale, so the page can
+    /// convert screen points to its own. A region request reuses this payload, so both read the page alike.
+    /// `windows` is front to back.
+    static func pagePayload(pointer: CGPoint?, windows: [ScreenWindow], displays: [DisplayGeometry]) -> [String: Any] {
+        let under = pointer.flatMap { p in windows.first { $0.frame.contains(p) } }
+        let window = under?.isBrowser == true ? under : windows.first(where: \.isBrowser)
+        let scale = window.flatMap { scale(of: $0.frame, displays: displays) }
+            ?? pointer.flatMap { display(at: $0, in: displays)?.scale } ?? displays.first?.scale ?? 2
+        var payload: [String: Any] = ["screenScale": scale]
+        if let pointer { payload["mouseScreen"] = ["x": pointer.x, "y": pointer.y] }
+        if let f = window?.frame {
+            payload["windowBounds"] = ["left": f.minX, "top": f.minY, "width": f.width, "height": f.height]
+        }
+        return payload
     }
 
     /// What to highlight with the pointer at `point` (CG global): the frontmost window under it, or that
@@ -129,15 +159,10 @@ enum CaptureGeometry {
         }
         if window.isBrowser, let match = browser.min(by: { distance($0.bounds) < distance($1.bounds) }),
            distance(match.bounds) <= 4, let metrics = match.metrics {
-            // The page is as sharp as the display that holds most of its window.
-            func overlap(_ d: DisplayGeometry) -> CGFloat {
-                let shared = d.bounds.intersection(window.frame)
-                return shared.isNull ? 0 : shared.width * shared.height
-            }
-            let scale = displays.max { overlap($0) < overlap($1) }?.scale ?? display.scale
+            let scale = scale(of: window.frame, displays: displays) ?? display.scale
             // Inside its own window, whatever the page claims (DevTools device emulation changes the sizes).
-            let page = viewportRect(metrics: metrics, displayScale: scale).intersection(window.frame)
-            if !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
+            if let page = viewportRect(metrics: metrics, displayScale: scale)?.intersection(window.frame),
+               !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
         }
         let shown = hint.rect.intersection(display.bounds)
         // Chrome reports ratios like 2.4999949 for 125%: an edge that close to a whole point is on it.
