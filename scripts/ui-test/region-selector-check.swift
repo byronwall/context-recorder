@@ -200,7 +200,7 @@ struct RegionSelectorCheck {
         picker.browserWindows = { reply = $0 }
 
         enum HintGesture: String, CaseIterable {
-            case window, cutToDisplay, pageAfterLateAnswer, browserWithoutAnswer, dragFromWindow
+            case window, cutToDisplay, pageAfterLateAnswer, answerDuringClick, browserWithoutAnswer, dragFromWindow
         }
         for gesture in HintGesture.allCases {
             let name = "hint \(gesture.rawValue)"
@@ -251,6 +251,14 @@ struct RegionSelectorCheck {
                 check("Chrome viewport", chromePage)
                 expected = chromePage
                 click(point)
+            case .answerDuringClick:
+                // The click records what was highlighted when the button went down.
+                expected = chromeWindow
+                let point = hover(200, 500, shows: "Google Chrome", chromeWindow)
+                mouse(.leftMouseDown, at: point, in: panel)
+                reply?(answer)
+                check("Google Chrome", chromeWindow)
+                mouse(.leftMouseUp, at: point, in: panel)
             case .browserWithoutAnswer:
                 expected = chromeWindow
                 click(hover(200, 500, shows: "Google Chrome", chromeWindow))

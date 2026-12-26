@@ -237,7 +237,9 @@ private final class SelectionView: NSView {
         refreshHighlight()
     }
 
+    /// From mouse-down to mouse-up the highlight stays as it was: a click records what it was made on.
     func refreshHighlight() {
+        guard start == nil else { return }
         let hint = pointer.flatMap { hover?($0) }
         if hint != highlight { highlight = hint; needsDisplay = true }
     }
