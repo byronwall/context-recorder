@@ -162,6 +162,7 @@ struct SessionSidebar: View {
             Button("Rename…", systemImage: "pencil") { state.open(entry.url); state.renaming = entry.url }
             Divider()
             Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }
+            Button("Copy Folder Path", systemImage: "link") { copy(entry.url.path) }
             if FileManager.default.fileExists(atPath: entry.url.appendingPathComponent("viewer.html").path) {
                 Button("Open in Browser", systemImage: "safari") { NSWorkspace.shared.open(entry.url.appendingPathComponent("viewer.html")) }
             }
@@ -176,6 +177,7 @@ struct SessionSidebar: View {
         } else if !entries.isEmpty {
             Button("Join into One Session", systemImage: "rectangle.stack.badge.plus") { state.join(entries.map(\.url)) }
             Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting(entries.map(\.url)) }
+            Button("Copy Folder Paths", systemImage: "link") { copy(entries.map(\.url.path).joined(separator: "\n")) }
         }
         let external = entries.filter { state.library.isExternal($0) }
         if !external.isEmpty {
@@ -427,6 +429,7 @@ struct ShortcutsSheet: View {
         ("V R A T H P C", "Image viewer: select, rectangle, arrow, text, highlight, freehand, crop"),
         ("⌘Z  ⇧⌘Z", "Image viewer: undo, redo"),
         ("Esc", "Close the image viewer"),
+        ("⌥⌘C", "Copy the open session's folder path"),
         ("Return", "Rename the selected session"),
         ("⌘⌫", "Move the selected sessions to the Trash"),
         ("⌃⌥R", "Start or stop recording (anywhere)"),

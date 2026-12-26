@@ -60,6 +60,7 @@ The app has a Dock icon and menus while the Sessions window is open or a recordi
 | ⇧ drag | Select a range on the timeline |
 | ⌫ | Cut the selected range |
 | ⌘Z / ⇧⌘Z | Undo / redo a cut |
+| ⌥⌘C | Copy the session's folder path (also a toolbar button, and in the sidebar's right-click menu) |
 
 ### Cutting a recording
 
