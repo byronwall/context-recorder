@@ -251,7 +251,7 @@ final class RecorderController {
     private func addMark(screenshot: Bool) {
         guard let session, let offset = recorder.currentOffset() else { NSSound.beep(); return }
         // Capture time + context at the keypress, before the region overlay takes focus.
-        let context = ContextProbe.capture()
+        var context = ContextProbe.capture()
         let wallTime = session.timestamp()
 
         // Ask the extension what's under the mouse *now* (only meaningful when Chrome is in front).
@@ -270,6 +270,9 @@ final class RecorderController {
                 browser = result
                 if let result, result["error"] == nil {
                     browser = result.setting("pageFile", .string("pages/\(id).mhtml"))
+                    // The probe reads the focused window's page; the mark is about the one under the pointer.
+                    context.browserURL = result["url"]?.stringValue ?? context.browserURL
+                    context.browserTitle = result["title"]?.stringValue ?? context.browserTitle
                 }
                 snapshotReady.leave()
             }
