@@ -10,12 +10,15 @@ final class TargetPicker {
     /// Asks the browser where its pages are, when the picker opens. The answer can arrive after the overlays
     /// are up (or never, and then a browser window is highlighted like any other).
     var browserWindows: ((@escaping ([BrowserWindow]) -> Void) -> Void)?
+    /// The connected displays now, to notice when they change under an open picker.
+    var layout: () -> [DisplayGeometry] = TargetPicker.displays
     /// The windows under the overlays, front to back, and what the browser said about its own.
     private var readWindows: () -> [ScreenWindow] = { [] }
     private var windows: [ScreenWindow] = []
     private var browser: [BrowserWindow] = []
     /// Counts the hint reads, so only the answer to the latest one is used.
     private var hintRead = 0
+    private var openedLayout: [DisplayGeometry] = []
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
 
     private var panels: [PickerPanel] = []
@@ -92,6 +95,13 @@ final class TargetPicker {
                       completion: @escaping (Result?) -> Void) {
         guard panels.isEmpty, !displays.isEmpty else { completion(nil); return }
         finish = completion
+        openedLayout = layout()
+        // The overlays and their coordinates belong to the layout they opened on. macOS also posts this when
+        // the layout is the same (Dock size, brightness).
+        observe(.default, NSApplication.didChangeScreenParametersNotification) { [weak self] in
+            guard let self, layout() != openedLayout else { return }
+            cancel()
+        }
         panels = displays.map { display in
             let frame = CaptureGeometry.flip(display.bounds, height: primaryHeight)
             let panel = PickerPanel(frame: frame)

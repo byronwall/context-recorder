@@ -287,6 +287,31 @@ struct RegionSelectorCheck {
                     "\(name): incorrect target \(String(describing: target))")
             print("PASS: \(name)")
         }
+
+        // Displays rearranged with an overlay up: both modes close as if Esc was pressed. macOS posts the same
+        // notification when nothing moved, and then they stay.
+        var layout = [main, second]
+        picker.layout = { layout }
+        for name in ["layout change, region selector", "layout change, target picker"] {
+            layout = [main, second]
+            var cancelled = false
+            if name.hasSuffix("selector") {
+                picker.pickRegion(on: main) { cancelled = $0 == nil }
+            } else {
+                picker.pickTarget(displays: layout, primaryHeight: primaryHeight, windows: { windows }) { cancelled = $0 == nil }
+            }
+            func screensChanged() {
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: app)
+            }
+            screensChanged()
+            require(picker.isOpen, "\(name): closed although no display changed")
+            layout[1].bounds.origin.x = -1280
+            screensChanged()
+            require(!picker.isOpen, "\(name): still open on the old layout")
+            checkDismissed(name)
+            require(cancelled, "\(name): completion did not report a cancel")
+            print("PASS: \(name)")
+        }
     }
 
     static func buttons(in view: NSView?) -> [NSButton] {
