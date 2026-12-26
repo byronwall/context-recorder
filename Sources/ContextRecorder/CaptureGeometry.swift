@@ -114,6 +114,30 @@ enum CaptureGeometry {
                       width: width, height: height)
     }
 
+    /// The scale Chrome renders a window at: that of the display that holds most of it. nil without displays.
+    static func scale(of window: CGRect, displays: [DisplayGeometry]) -> CGFloat? {
+        func overlap(_ d: DisplayGeometry) -> CGFloat {
+            let shared = d.bounds.intersection(window)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        return displays.max { overlap($0) < overlap($1) }?.scale
+    }
+
+    /// What a mark asks the extension with the pointer at `pointer` (CG global, the space of the page's
+    /// `screenX`/`screenY`). It is about the browser window under the pointer, or the
+    /// front one when the pointer is on something else. `screenScale` is that window's scale, so the page can
+    /// convert screen points to its own. A region request reuses this payload, so both read the page alike.
+    /// `windows` is front to back.
+    static func pagePayload(pointer: CGPoint?, windows: [ScreenWindow], displays: [DisplayGeometry]) -> [String: Any] {
+        let under = pointer.flatMap { p in windows.first { $0.frame.contains(p) } }
+        let window = under?.isBrowser == true ? under : windows.first(where: \.isBrowser)
+        let scale = window.flatMap { scale(of: $0.frame, displays: displays) }
+            ?? pointer.flatMap { display(at: $0, in: displays)?.scale } ?? displays.first?.scale ?? 2
+        var payload: [String: Any] = ["screenScale": scale]
+        if let pointer { payload["mouseScreen"] = ["x": pointer.x, "y": pointer.y] }
+        return payload
+    }
+
     /// What to highlight with the pointer at `point` (CG global): the frontmost window under it, or that
     /// window's page when it is a browser the extension described. Cut to the display under the pointer,
     /// on whole points inside the area. `windows` is front to back; nil when no window is there.
@@ -129,12 +153,7 @@ enum CaptureGeometry {
         }
         if window.isBrowser, let match = browser.min(by: { distance($0.bounds) < distance($1.bounds) }),
            distance(match.bounds) <= 4, let metrics = match.metrics {
-            // The page is as sharp as the display that holds most of its window.
-            func overlap(_ d: DisplayGeometry) -> CGFloat {
-                let shared = d.bounds.intersection(window.frame)
-                return shared.isNull ? 0 : shared.width * shared.height
-            }
-            let scale = displays.max { overlap($0) < overlap($1) }?.scale ?? display.scale
+            let scale = scale(of: window.frame, displays: displays) ?? display.scale
             // Inside its own window, whatever the page claims (DevTools device emulation changes the sizes).
             let page = viewportRect(metrics: metrics, displayScale: scale).intersection(window.frame)
             if !page.isEmpty { hint = WindowHint(rect: page, label: "Chrome viewport") }
