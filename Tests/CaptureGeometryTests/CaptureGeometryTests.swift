@@ -1,4 +1,6 @@
 import CoreGraphics
+import Foundation
+import JavaScriptCore
 import Testing
 @testable import ContextRecorder
 
@@ -195,6 +197,36 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
         }
         #expect(hint(innerWidth: 880) == WindowHint(rect: frame, label: "Google Chrome"))
         #expect(hint(innerWidth: 1200)?.label == "Chrome viewport")
+    }
+
+    /// The whole of the real `extension/page.js`, with a stand-in DOM: a 1400 pt Chrome window at (100, 50)
+    /// with an 87 pt toolbar and a 320 pt side panel, and a mouse move over page point (500, 300).
+    @Test(arguments: [(panelLeft: 0.0, panelRight: 320.0, zoom: 1.0), (320, 0, 1), (0, 320, 1.25)])
+    func markBesideASidePanelNamesTheElementUnderThePointer(panelLeft: Double, panelRight: Double, zoom: Double) throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..")
+        let page = try String(contentsOf: repo.appendingPathComponent("extension/page.js"), encoding: .utf8)
+        let js = try #require(JSContext())
+        js.exceptionHandler = { _, error in Issue.record("page.js: \(error!)") }
+        js.evaluateScript("""
+        var window = this, on = {}, hit;
+        function addEventListener(type, f) { (on[type] = on[type] || []).push(f); }
+        function emit(type, e) { (on[type] || []).forEach((f) => f(e)); }
+        function Element() {} function XMLHttpRequest() {}
+        var document = { addEventListener, elementFromPoint: (x, y) => { hit = [x, y]; return null; } };
+        var history = {}, location = { href: "https://example.test/" }, console = {};
+        function postMessage() {} function getSelection() { return ""; }
+        var screenX = 100, screenY = 50, outerWidth = 1400, outerHeight = 900, scrollX = 0, scrollY = 0;
+        var devicePixelRatio = \(2 * zoom);
+        var innerWidth = \((1400 - panelLeft - panelRight) / zoom), innerHeight = \(813 / zoom);
+        """)
+        js.evaluateScript(page)
+        let x = 100 + panelLeft + 500 * zoom, y = 50 + 87 + 300 * zoom
+        js.evaluateScript("""
+        emit("mousemove", { isTrusted: true, clientX: 500, clientY: 300, screenX: \(x), screenY: \(y) });
+        emit("message", { source: window, data: { source: "context-recorder:relay", type: "snapshot",
+                                                  payload: { mouseScreen: { x: \(x), y: \(y) }, screenScale: 2 } } });
+        """)
+        #expect(js.objectForKeyedSubscript("hit").toArray() as? [Double] == [500, 300])
     }
 
     @Test func outlineSitsOutsideTheRect() {
