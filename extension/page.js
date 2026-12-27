@@ -221,13 +221,15 @@
   // Last pointer position inside the viewport (null once it leaves the page). Lets the app line up
   // screen coordinates with page coordinates for region screenshots.
   let lastMouse = null;
+  addEventListener("mousemove", (e) => (lastMouse = { clientX: e.clientX, clientY: e.clientY }), { capture: true, passive: true });
   // The last real pointer move in both coordinate spaces, its screen point taken from the window's corner. It says
   // where the page is when a side panel or side-docked DevTools shift it, which no window size does. A resize
-  // can move the page, so it drops this.
+  // can move the page, so it drops this. A pointer event, because mouse events round to whole CSS pixels; none
+  // while the page is pinch-zoomed, because its screen points are then on another scale.
   let pagePoint = null;
-  addEventListener("mousemove", (e) => {
-    lastMouse = { clientX: e.clientX, clientY: e.clientY };
-    if (e.isTrusted) pagePoint = { ...lastMouse, x: e.screenX - screenX, y: e.screenY - screenY };
+  addEventListener("pointermove", (e) => {
+    if (!e.isTrusted || (window.visualViewport?.scale ?? 1) !== 1) return;
+    pagePoint = { clientX: e.clientX, clientY: e.clientY, x: e.screenX - screenX, y: e.screenY - screenY };
   }, { capture: true, passive: true });
   addEventListener("resize", (e) => { if (e.isTrusted) pagePoint = null; }, { passive: true });
   document.addEventListener("mouseout", (e) => { if (!e.relatedTarget) lastMouse = null; }, { capture: true, passive: true });

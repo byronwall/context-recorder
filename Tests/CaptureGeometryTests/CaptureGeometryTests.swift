@@ -200,7 +200,7 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
     }
 
     /// The whole of the real `extension/page.js`, with a stand-in DOM: a 1400 pt Chrome window at (100, 50)
-    /// with an 87 pt toolbar and a 320 pt side panel, and a mouse move over page point (500, 300).
+    /// with an 87 pt toolbar and a 320 pt side panel, and a pointer move over page point (500, 300).
     @Test(arguments: [(panelLeft: 0.0, panelRight: 320.0, zoom: 1.0), (320, 0, 1), (0, 320, 1.25)])
     func markBesideASidePanelNamesTheElementUnderThePointer(panelLeft: Double, panelRight: Double, zoom: Double) throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..")
@@ -222,7 +222,7 @@ private let aboveAppKit = CGRect(x: -524, y: 982, width: 2560, height: 1440)
         js.evaluateScript(page)
         let x = 100 + panelLeft + 500 * zoom, y = 50 + 87 + 300 * zoom
         js.evaluateScript("""
-        emit("mousemove", { isTrusted: true, clientX: 500, clientY: 300, screenX: \(x), screenY: \(y) });
+        emit("pointermove", { isTrusted: true, clientX: 500, clientY: 300, screenX: \(x), screenY: \(y) });
         emit("message", { source: window, data: { source: "context-recorder:relay", type: "snapshot",
                                                   payload: { mouseScreen: { x: \(x), y: \(y) }, screenScale: 2 } } });
         """)
