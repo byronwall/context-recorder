@@ -117,7 +117,8 @@ public struct RowProfileEstimator: ShiftEstimator {
     }
 
     /// `cost` on every other row, a row of bins at a time. Infinity once it is sure to be over `limit`: the sum only
-    /// grows. It only picks the shifts that `cost` rescores, so its rounding never reaches a result.
+    /// grows, so stopping never changes the best 12. It rounds differently from `cost`: when many shifts fit equally
+    /// well (rows that all look the same), that can change which of them `cost` rescores.
     private func coarseCost(_ a: [Float], _ b: [Float], shift s: Int, rows m: Int, limit: Double) -> Double {
         let y0 = max(0, -s), y1 = min(m, m - s)
         guard y1 > y0 else { return .infinity }
