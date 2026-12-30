@@ -32,7 +32,7 @@ extension ShiftEstimator {
 /// shift at least 3 px from the winner) says whether another distance fits nearly as well: repeated rows, blank space.
 public struct RowProfileEstimator: ShiftEstimator {
     public var name: String { "row-profile" }
-    public var bins = 16
+    private let bins = 16
     /// Overlap needed for a candidate shift, as a share of the moving rows.
     public var minOverlap = 0.2
 
@@ -44,9 +44,20 @@ public struct RowProfileEstimator: ShiftEstimator {
         let minRows = max(16, Int(Double(m) * minOverlap))
         guard m > minRows else { return nil }
         let range = -(m - minRows)...(m - minRows)
-        var coarse: [(s: Int, c: Double)] = []
-        coarse.reserveCapacity(range.count)
-        for s in range { coarse.append((s, cost(pa, pb, shift: s, rows: m, step: 2))) }
+        var coarse = range.map { (s: $0, c: Double.infinity) }
+        // Most shifts are far off after a few rows, so each stops once it can't reach the best 12. Small shifts go
+        // first: they are the likely ones, and a good cost early makes the rest stop sooner.
+        var leaders: [Double] = []
+        for d in 0...range.upperBound {
+            for s in d == 0 ? [0] : [d, -d] {
+                let c = coarseCost(pa, pb, shift: s, rows: m, limit: leaders.count == 12 ? leaders[11] : .infinity)
+                coarse[s - range.lowerBound].c = c
+                if leaders.count < 12 || c < leaders[11] {
+                    leaders.insert(c, at: leaders.firstIndex { $0 > c } ?? leaders.count)
+                    if leaders.count > 12 { leaders.removeLast() }
+                }
+            }
+        }
         // Rescore the strongest candidates on every row.
         let top = coarse.sorted { $0.c < $1.c }.prefix(12)
         var fine: [(s: Int, c: Double)] = []
@@ -103,6 +114,35 @@ public struct RowProfileEstimator: ShiftEstimator {
             }
         }
         return Double(total) / Double(max(1, n * bins))
+    }
+
+    /// `cost` on every other row, a row of bins at a time. Infinity once it is sure to be over `limit`: the sum only
+    /// grows, so stopping never changes the best 12. It rounds differently from `cost`: when many shifts fit equally
+    /// well (rows that all look the same), that can change which of them `cost` rescores.
+    private func coarseCost(_ a: [Float], _ b: [Float], shift s: Int, rows m: Int, limit: Double) -> Double {
+        let y0 = max(0, -s), y1 = min(m, m - s)
+        guard y1 > y0 else { return .infinity }
+        let count = Double((y1 - y0 + 1) / 2 * bins)
+        let stop = Float(limit * count * 1.00001)
+        return a.withUnsafeBytes { pa in
+            b.withUnsafeBytes { pb in
+                var total = SIMD16<Float>.zero
+                let size = MemoryLayout<SIMD16<Float>>.stride
+                var y = y0
+                while y < y1 {
+                    // Checking 16 rows at a time costs less than it saves.
+                    let end = min(y1, y + 32)
+                    while y < end {
+                        let d = pa.loadUnaligned(fromByteOffset: (y + s) * size, as: SIMD16<Float>.self)
+                            - pb.loadUnaligned(fromByteOffset: y * size, as: SIMD16<Float>.self)
+                        total += d.replacing(with: -d, where: d .< 0)
+                        y += 2
+                    }
+                    if total.sum() > stop { return .infinity }
+                }
+                return Double(total.sum()) / count
+            }
+        }
     }
 }
 
